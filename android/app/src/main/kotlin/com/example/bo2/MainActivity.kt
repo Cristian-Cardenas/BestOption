@@ -2,6 +2,7 @@ package com.example.bo2
 
 import android.content.Intent
 import android.media.projection.MediaProjectionManager
+import java.io.File
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -68,10 +69,18 @@ class MainActivity : FlutterActivity() {
                         .apply()
                     result.success(null)
                 }
+                "getOfferLog" -> result.success(offerLogger().readAll())
+                "getOfferLogCount" -> result.success(offerLogger().count())
+                "clearOfferLog" -> {
+                    offerLogger().clear()
+                    result.success(null)
+                }
                 else -> result.notImplemented()
             }
         }
     }
+
+    private fun offerLogger() = OfferLogger(File(filesDir, "offers_log.jsonl"))
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {

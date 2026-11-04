@@ -101,6 +101,8 @@ class _OverlayHomePageState extends State<OverlayHomePage> with WidgetsBindingOb
   final _maxCtrl = TextEditingController(text: '1500');
   final _proxCtrl = TextEditingController(text: '2.0');
   bool _saved = false;
+  int _offerLogCount = 0;
+  bool _promptedLog = false;
 
   @override
   void initState() {
@@ -108,6 +110,7 @@ class _OverlayHomePageState extends State<OverlayHomePage> with WidgetsBindingOb
     WidgetsBinding.instance.addObserver(this);
     _refreshState();
     _loadConfig();
+    _refreshOfferLogCount();
   }
 
   @override
@@ -184,6 +187,85 @@ class _OverlayHomePageState extends State<OverlayHomePage> with WidgetsBindingOb
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Valores restaurados')));
     }
+  }
+
+  Future<void> _refreshOfferLogCount() async {
+    try {
+      final n = await _channel.invokeMethod<int>('getOfferLogCount') ?? 0;
+      if (mounted) {
+        setState(() => _offerLogCount = n);
+        if (n > 0 && !_promptedLog) {
+          _promptedLog = true;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            showDialog<void>(
+              context: context,
+              builder: (ctx) => AlertDialog(
+                title: const Text('Ofertas registradas'),
+                content: Text('Hay $n ofertas registradas sin revisar. ¿Querés revisarlas ahora?'),
+                actions: [
+                  TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Después')),
+                  FilledButton(onPressed: () {
+                    Navigator.of(ctx).pop();
+                    _showOfferLog();
+                  }, child: const Text('Revisar')),
+                ],
+              ),
+            );
+          });
+        }
+      }
+    } on MissingPluginException {
+      // widget test
+    }
+  }
+
+  Future<void> _showOfferLog() async {
+    String log = '';
+    try {
+      log = await _channel.invokeMethod<String>('getOfferLog') ?? '';
+    } on MissingPluginException {
+      // widget test
+    }
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Ofertas registradas ($_offerLogCount)'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: SelectableText(log.isEmpty ? 'Sin registros.' : log),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: log));
+              if (ctx.mounted) {
+                ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(content: Text('Copiado al portapapeles')));
+              }
+            },
+            child: const Text('Copiar'),
+          ),
+          TextButton(
+            onPressed: () async {
+              await _channel.invokeMethod('clearOfferLog');
+              if (mounted) {
+                setState(() => _offerLogCount = 0);
+              }
+              if (ctx.mounted) Navigator.of(ctx).pop();
+            },
+            child: const Text('Borrar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cerrar'),
+          ),
+        ],
+      ),
+    );
+    await _refreshOfferLogCount();
   }
 
   Future<void> _start() async {
@@ -284,6 +366,12 @@ class _OverlayHomePageState extends State<OverlayHomePage> with WidgetsBindingOb
                         child: FilledButton(onPressed: _saveConfig, child: Text(_saved ? 'Guardado ✓' : 'Guardar')),
                       ),
                     ],
+                  ),
+                  const SizedBox(height: 12),
+                  OutlinedButton.icon(
+                    onPressed: _showOfferLog,
+                    icon: const Icon(Icons.list_alt),
+                    label: Text('Ofertas registradas ($_offerLogCount)'),
                   ),
                 ],
               ),

@@ -35,6 +35,7 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.max
@@ -113,6 +114,7 @@ class OverlayService : Service() {
     private var lastLog = 0L
     private var prevThumb: Bitmap? = null
     private var tick = 0
+    private val offerLogger by lazy { OfferLogger(File(filesDir, "offers_log.jsonl")) }
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -753,6 +755,8 @@ class OverlayService : Service() {
         // COP/km usa la distancia total: recogida + viaje (también si viene en metros).
         val perKm = RateCalculator.perKm(price, trip.kmSum) ?: return false
         if (perKm !in MIN_RATE_PER_KM..MAX_RATE_PER_KM) return false
+        // Una recogida larguísima con un viaje corto es un tramo mal leído por el OCR.
+        if (RateCalculator.unreasonablePickup(trip.firstKm, trip.tripKm)) return false
         // En las tarjetas de oferta el detalle de la ruta está debajo del precio.
         val priceBottom = priceLine?.boundingBox?.bottom
         val routeTop = trip.routeTop
@@ -764,6 +768,16 @@ class OverlayService : Service() {
         "BUENO" -> Color.rgb(76, 217, 100)
         "REGULAR" -> Color.rgb(255, 195, 0)
         else -> Color.rgb(255, 69, 58)
+    }
+
+    private val RED_COMUNAS = setOf("06", "01", "07", "13", "14", "15", "16", "20", "21", "22")
+    private val ORANGE_COMUNAS = setOf("18", "02")
+
+    private fun comunaColor(comuna: String?): Int = when {
+        comuna == null -> Color.rgb(139, 149, 168)
+        comuna in RED_COMUNAS -> Color.rgb(255, 69, 58)
+        comuna in ORANGE_COMUNAS -> Color.rgb(255, 159, 10)
+        else -> Color.rgb(76, 217, 100)
     }
 
     // Pinta una métrica. Si falta el dato muestra "—" en gris y sin chip de color.
@@ -790,12 +804,42 @@ class OverlayService : Service() {
         entry: BarrioIndex.Entry?,
         fallback: String?
     ) {
-        val comuna = entry?.comuna?.toIntOrNull()?.toString()
-            ?: fallback?.let { COMUNA_HINT.find(it)?.groupValues?.get(1)?.toIntOrNull()?.toString() }
-        title?.text = if (comuna != null) "$label · C$comuna" else label
-        val text = entry?.barrio ?: fallback?.replace("\n", " ")?.trim() ?: "—"
-        value?.text = text
-        value?.setTextColor(Color.WHITE)
+        val comuna = entry?.comuna?.toIntOrNull()?.toString()?.padStart(2, '0')
+            ?: fallback?.let { COMUNA_HINT.find(it)?.groupValues?.get(1)?.toIntOrNull()?.toString()?.padStart(2, '0') }
+        val comunaColor = comunaColor(comuna)
+        title?.text = if (comuna != null) "$label · C${comuna.trimStart('0')}" else label
+        title?.setTextColor(comunaColor)
+        val barrio = entry?.barrio ?: fallback?.replace("\n", " ")?.trim()
+        val zone = entry?.let { barrioIndex.zonaOf(it.barrio) }
+            ?: comuna?.let { barrioIndex.zonaOfComuna(it) }
+        value?.apply {
+            text = when {
+                barrio != null && zone != null -> "$barrio · $zone"
+                barrio != null -> barrio
+                zone != null -> zone
+                else -> "—"
+            }
+            if (zone != null && barrio != null) {
+                setTextColor(Color.WHITE)
+                val full = text
+                val idx = full.lastIndexOf(zone!!)
+                val span = android.text.SpannableString(full)
+                span.setSpan(
+                    android.text.style.ForegroundColorSpan(comunaColor),
+                    idx, idx + zone.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+                setText(span, TextView.BufferType.SPANNABLE)
+            } else if (zone != null) {
+                val span = android.text.SpannableString(text)
+                span.setSpan(
+                    android.text.style.ForegroundColorSpan(comunaColor),
+                    0, text.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+                setText(span, TextView.BufferType.SPANNABLE)
+            } else {
+                setTextColor(Color.WHITE)
+            }
+        }
     }
 
     // Alerta (solo pitido) cuando una tarifa es BUENO.
@@ -979,6 +1023,31 @@ class OverlayService : Service() {
                     TAG,
                     "ADDR inicio='$pickupAddress' -> ${pickupEntry?.barrio} (C${pickupEntry?.comuna}); destino='$destAddress' -> ${destEntry?.barrio} (C${destEntry?.comuna})"
                 )
+                // Persistir la oferta detectada para revisión offline posterior.
+                runCatching {
+                    offerLogger.append(
+                        OfferLogEntry(
+                            ts = System.currentTimeMillis(),
+                            price = price,
+                            kmSum = kmSum ?: 0.0,
+                            tripKm = trip?.tripKm,
+                            minSum = minSum ?: 0.0,
+                            firstKm = firstKm,
+                            prox = prox,
+                            rate = rate,
+                            verdict = verdict,
+                            stops = stopsInfo?.first,
+                            stopsNoun = stopsInfo?.second,
+                            pickupRaw = pickupAddress,
+                            pickupBarrio = pickupEntry?.barrio,
+                            pickupComuna = pickupEntry?.comuna,
+                            destRaw = destAddress,
+                            destBarrio = destEntry?.barrio,
+                            destComuna = destEntry?.comuna,
+                            displayedRate = displayedRate
+                        )
+                    )
+                }
                 if (verdict == "BUENO") alertGood()
             }
         }
