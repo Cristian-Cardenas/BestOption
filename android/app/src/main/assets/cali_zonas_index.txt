@@ -1,0 +1,362 @@
+# Índice de zonas de Cali por barrio (mapa comuna -> zona acordado con el dueño del proyecto).
+# Fuente de barrios: cali_barrios_index.txt (B|barrio|comuna).
+# Fiabilidad: aproximación pragmática por comuna, no oficial IDESC.
+Z|Fonaviemcali|Norte
+Z|Ciudadela Floralia|Norte
+Z|Brisas de Los Alamos|Norte
+Z|Los Guaduales|Norte
+Z|Área en Desarrollo - Parque del Amor|Norte
+Z|Urbanización La Flora|Norte
+Z|Chiminangos II|Norte
+Z|Menga|Norte
+Z|Paso del Comercio|Norte
+Z|Altos de Menga|Norte
+Z|Urbanización Calimio|Norte
+Z|San Luis II|Norte
+Z|Sector Puente del Comercio|Norte
+Z|Los Alcazares|Norte
+Z|Ciudad de Los Alamos|Norte
+Z|La Flora|Norte
+Z|Calima|Norte
+Z|El Bosque|Norte
+Z|Metropolitano del Norte|Norte
+Z|La Campiña|Norte
+Z|Vipasa|Norte
+Z|San Luis|Norte
+Z|Flora Industrial|Norte
+Z|Villa del Sol|Norte
+Z|Urbanización La Merced|Norte
+Z|La Paz|Norte
+Z|Petecuy II|Norte
+Z|Los Parques Barranquilla|Norte
+Z|Olaya Herrera|Norte
+Z|Chipichape|Norte
+Z|Torres de Comfandi|Norte
+Z|Chiminangos I|Norte
+Z|Petecuy III|Norte
+Z|Evaristo Garcia|Norte
+Z|Guillermo Valencia|Norte
+Z|La Isla|Norte
+Z|Jorge Eliécer Gaitán|Norte
+Z|Marco Fidel Suárez|Norte
+Z|Paseo de Los Almendros|Norte
+Z|Bello Horizonte|Centro geográfico
+Z|Prados del Norte|Norte
+Z|La Rivera I|Norte
+Z|Los Guayacanes|Norte
+Z|Petecuy I|Norte
+Z|La Alianza|Norte
+Z|El Calvario|Centro histórico
+Z|Santa Mónica|Norte
+Z|San Vicente|Norte
+Z|Los Andes|Norte
+Z|Ignacio Rengifo|Norte
+Z|Alirio Mora Beltrán|Oriente
+Z|El Sena|Norte
+Z|Popular|Norte
+Z|Bolivariano|Norte
+Z|Los Andes B - La Riviera|Norte
+Z|Manzanares|Norte
+Z|Unidad Residencial Bueno Madrid|Norte
+Z|Salomia|Norte
+Z|Sultana - Berlín - San Francisco|Norte
+Z|Alfonso López I|Oriente
+Z|Sector Patio Bonito|Occidente
+Z|Santander|Norte
+Z|Sector Altos de Normandia - Bataclán|Norte
+Z|Fepicol|Oriente
+Z|Fátima|Norte
+Z|Las Delicias|Norte
+Z|Industria de Licores|Norte
+Z|El Hoyo|Centro histórico
+Z|Santa Mónica|Centro histórico
+Z|El Remanso|Oriente
+Z|Base Aérea|Oriente
+Z|Versalles|Norte
+Z|Aguacatal|Occidente
+Z|Granada|Norte
+Z|El Piloto|Centro histórico
+Z|Centenario|Norte
+Z|Alfonso López II|Oriente
+Z|Porvenir|Norte
+Z|San Marino|Oriente
+Z|La Esmeralda|Norte
+Z|La Merced|Centro histórico
+Z|Jorge Isaacs|Norte
+Z|San Nicolás|Centro histórico
+Z|Los Pinos|Oriente
+Z|Vista Hermosa|Occidente
+Z|Las Ceibas|Oriente
+Z|Barrio Obrero|Centro histórico
+Z|Juanambú|Norte
+Z|Parque de la Caña|Oriente
+Z|Puerto Nuevo|Oriente
+Z|Villa Colombia|Centro geográfico
+Z|Industrial|Centro geográfico
+Z|Alfonso López III|Oriente
+Z|San Pedro|Centro histórico
+Z|Normandia|Norte
+Z|Terrón Colorado|Occidente
+Z|San Juan Bosco|Centro histórico
+Z|Santa Rita|Norte
+Z|Urbanización|Centro geográfico
+Z|Saavedra Galindo|Centro geográfico
+Z|Santa Teresita|Norte
+Z|El Troncal|Centro geográfico
+Z|La Base|Centro geográfico
+Z|Siete de Agosto|Oriente
+Z|El Peñón|Centro histórico
+Z|Urbanización El Angel del Hogar|Oriente
+Z|Arboledas|Norte
+Z|Sucre|Centro histórico
+Z|Sector Bosque Municipal|Centro geográfico
+Z|Municipal|Centro geográfico
+Z|Planta de Tratamiento|Oriente
+Z|San Antonio|Centro histórico
+Z|Las Américas|Centro geográfico
+Z|Benjamín Herrera|Centro geográfico
+Z|Santa Rosa|Centro histórico
+Z|Atanasio Girardot|Centro geográfico
+Z|Bellavista|Centro geográfico
+Z|La Floresta|Centro geográfico
+Z|Pasoancho|Centro geográfico
+Z|Chapinero|Centro geográfico
+Z|San Cayetano|Centro histórico
+Z|El Trébol|Centro geográfico
+Z|San Pascual|Centro histórico
+Z|Belalcázar|Centro histórico
+Z|Simón Bolívar|Centro geográfico
+Z|El Nacional|Centro histórico
+Z|Ulpiano Lloreda|Oriente
+Z|Lleras Restrepo|Oriente
+Z|Navarro - La Chanca|Centro histórico
+Z|Charco Azul|Oriente
+Z|Nueva Floresta|Centro geográfico
+Z|Las Acacias|Centro geográfico
+Z|El Mortiñal|Centro geográfico
+Z|Santa Fé|Centro geográfico
+Z|Los Libertadores|Centro histórico
+Z|Santa Bárbara|Centro geográfico
+Z|Miraflores|Centro geográfico
+Z|Lleras Restrepo II|Oriente
+Z|Guayaquil|Centro histórico
+Z|Bretaña|Centro histórico
+Z|Tejares - Cristales|Centro geográfico
+Z|Rafael Uribe Uribe|Centro geográfico
+Z|Manuel Maria Buenaventura|Centro histórico
+Z|San Fernando Viejo|Centro geográfico
+Z|Alameda|Centro histórico
+Z|José Manuel Marroquín II|Oriente
+Z|Valle Grande|Oriente
+Z|Primitivo Crespo|Centro geográfico
+Z|Villa del Lago|Oriente
+Z|Santa Mónica Popular|Centro geográfico
+Z|Aranjuez|Centro histórico
+Z|Los Naranjos|Oriente
+Z|Sector Laguna del Pondaje|Oriente
+Z|Fenalco Kennedy|Centro geográfico
+Z|Asturias|Centro geográfico
+Z|El Rodeo|Centro geográfico
+Z|El Cedro|Centro geográfico
+Z|3 de Julio|Centro geográfico
+Z|Ciudad Talanga|Oriente
+Z|20 de Julio|Centro geográfico
+Z|Los Naranjos II|Oriente
+Z|El Prado|Centro geográfico
+Z|Junín|Centro histórico
+Z|Alfonso Barberena A.|Centro geográfico
+Z|Ricardo Balcázar|Oriente
+Z|Sector Altos de Santa Isabel|Centro geográfico
+Z|San Cristóbal|Centro geográfico
+Z|Aguablanca|Centro geográfico
+Z|Prados de Oriente|Centro geográfico
+Z|Marroquín III|Oriente
+Z|Champagnat|Centro geográfico
+Z|Puerta del Sol|Oriente
+Z|Santa Isabel|Centro geográfico
+Z|Villanueva|Centro geográfico
+Z|El Pondaje|Oriente
+Z|Urbanización|Centro geográfico
+Z|El Paraíso|Centro geográfico
+Z|Compartir|Oriente
+Z|Doce de Octubre|Centro geográfico
+Z|Santa Elena|Centro geográfico
+Z|Sindical|Centro geográfico
+Z|San Fernando Nuevo|Centro geográfico
+Z|Los Lagos|Oriente
+Z|Colseguros Andes|Centro geográfico
+Z|Villablanca|Oriente
+Z|El Recuerdo|Centro geográfico
+Z|Eduardo Santos|Centro geográfico
+Z|San Benito|Centro geográfico
+Z|Promociones Populares B|Oriente
+Z|Ciudadela del Rio - CVC|Oriente
+Z|Desepaz Invicali|Oriente
+Z|Belén|Sur
+Z|El Jardín|Centro geográfico
+Z|Julio Rincón|Centro geográfico
+Z|Rodrigo Lara Bonilla|Oriente
+Z|Yira Castro|Oriente
+Z|León XIII|Centro geográfico
+Z|Los Comuneros II|Oriente
+Z|Siloé|Sur
+Z|La Fortaleza|Centro geográfico
+Z|Eucarístico|Centro geográfico
+Z|Cristóbal Colón|Centro geográfico
+Z|Olímpico|Centro geográfico
+Z|Los Conquistadores|Centro geográfico
+Z|Omar Torrijos|Oriente
+Z|José Manuel Marroquín I|Oriente
+Z|Calipso|Oriente
+Z|San Pedro Claver|Centro geográfico
+Z|Alfonso Bonilla Aragón|Oriente
+Z|La Sultana|Sur
+Z|Lleras Camargo|Sur
+Z|Urbanización Boyacá|Centro geográfico
+Z|Manuela Beltrán|Oriente
+Z|Urbanización Nueva Granada|Centro geográfico
+Z|San Carlos|Centro geográfico
+Z|La Libertad|Centro geográfico
+Z|Sector Asprosocial - Diamante|Oriente
+Z|José María Córdoba|Centro geográfico
+Z|El Diamante|Oriente
+Z|Primavera|Centro geográfico
+Z|Urbanización Tequendama|Centro geográfico
+Z|El Poblado II|Oriente
+Z|Los Robles|Oriente
+Z|El Lido|Centro geográfico
+Z|La Gran Colombia|Centro geográfico
+Z|El Dorado|Centro geográfico
+Z|El Poblado I|Oriente
+Z|Los Cámbulos|Centro geográfico
+Z|Tierra Blanca|Sur
+Z|Los Lideres|Oriente
+Z|La Esperanza|Centro geográfico
+Z|Antonio Nariño|Oriente
+Z|Departamental|Centro geográfico
+Z|Brisas de Mayo|Sur
+Z|Los Sauces|Centro geográfico
+Z|Maracaibo|Centro geográfico
+Z|La Independencia|Centro geográfico
+Z|El Vergel|Oriente
+Z|El Guabal|Centro geográfico
+Z|Calimio Desepaz|Oriente
+Z|Mojica|Oriente
+Z|Unidad Residencial Santiago de Cali|Centro geográfico
+Z|El Cortijo|Sur
+Z|Cementerio - Carabineros|Sur
+Z|Pueblo Joven|Sur
+Z|Las Orquídeas|Oriente
+Z|Nueva Tequendama|Centro geográfico
+Z|Panamericano|Centro geográfico
+Z|Urbanización San Joaquin|Sur
+Z|Lili|Sur
+Z|Belisario Caicedo|Sur
+Z|Los Comuneros I|Oriente
+Z|Urbanización Militar|Centro geográfico
+Z|U. D. A. Galindo Plaza de Toros|Centro geográfico
+Z|Laureano Gomez|Oriente
+Z|San Judas Tadeo II|Centro geográfico
+Z|Unidad Residencial El Coliseo|Centro geográfico
+Z|Unión de Vivienda Popular|Oriente
+Z|Venezuela - Urbanización Cañaveralejo|Sur
+Z|Villa del Sur|Centro geográfico
+Z|Santo Domingo|Centro geográfico
+Z|El Retiro|Oriente
+Z|La Selva|Centro geográfico
+Z|República de Israel|Oriente
+Z|Las Granjas|Centro geográfico
+Z|San Judas Tadeo I|Centro geográfico
+Z|Ciudad Campestre|Sur
+Z|Urbanización Ciudad Jardín|Sur
+Z|Sector Cañaveralejo Guadalupe|Centro geográfico
+Z|Jorge Zawadsky|Centro geográfico
+Z|Villamercedes I - Villa Luz - Las Garzas|Oriente
+Z|Potrero Grande|Oriente
+Z|Camino Real - Joaquin Borrero Sinisterra|Centro geográfico
+Z|Cañaverales - Los Samanes|Sur
+Z|Cuarto de Legua - Guadalupe|Centro geográfico
+Z|Cañaveral|Centro geográfico
+Z|Camino Real - Los Fundadores|Centro geográfico
+Z|Cañaveralejo - Seguros Patria|Centro geográfico
+Z|El Vallado|Oriente
+Z|Pizamos III - Las Dalias|Oriente
+Z|Santa Anita - La Selva|Sur
+Z|José Holguín Garcés|Centro geográfico
+Z|Mariano Ramos|Oriente
+Z|Pizamos II|Oriente
+Z|Primero de Mayo|Sur
+Z|Ciudad Córdoba|Oriente
+Z|El Limonar|Sur
+Z|Pampa Linda|Centro geográfico
+Z|Pizamos I|Oriente
+Z|La Cascada|Centro geográfico
+Z|El Gran Limonar|Sur
+Z|La Alborada|Oriente
+Z|El Morichal|Oriente
+Z|Brisas del Limonar|Oriente
+Z|Bosques del Limonar|Sur
+Z|El Gran Limonar - Cataya|Sur
+Z|El Refugio|Centro geográfico
+Z|Ciudad 2000|Oriente
+Z|La Hacienda|Sur
+Z|Caldas|Occidente
+Z|Los Portales - Nuevo Rey|Sur
+Z|Los Chorros|Occidente
+Z|Sector Alto de los Chorros|Occidente
+Z|Buenos Aires|Occidente
+Z| |Oriente
+Z|Lourdes|Occidente
+Z|Prados del Limonar|Sur
+Z|Ciudad Capri|Sur
+Z|Los Farallones|Occidente
+Z|Las Quintas de Don Simón|Sur
+Z|Alférez Real|Occidente
+Z|Francisco Eladio Ramirez|Occidente
+Z|Caney|Sur
+Z|Ciudadela Comfandi|Sur
+Z|Prados del Sur|Occidente
+Z|Alto Nápoles|Occidente
+Z|Colinas del Sur|Occidente
+Z|Mario Correa Rengifo|Occidente
+Z|Ciudadela Pasoancho|Sur
+Z|Nápoles|Occidente
+Z|El Ingenio|Sur
+Z|Mayapan - Las Vegas|Sur
+Z|Unicentro Cali|Sur
+Z|Cuarteles de N|Occidente
+Z|Meléndez|Occidente
+Z|Sector Alto Jordán|Occidente
+Z|Ciudad Universitaria|Sur
+Z|El Jordán|Occidente
+Z|Horizontes|Occidente
+Z|Polvorines|Occidente
+Z|Sector Meléndez|Occidente
+Z|La Playa|Sur
+Z|Club Campestre|Sur
+Z|Urbanización Rio Lili|Sur
+Z|Parcelaciones Pance|Sur
+Z|Villa del Prado - El Guabito|Norte
+Z|Puerto Mallarino|Oriente
+C|01|Occidente
+C|02|Norte
+C|03|Centro histórico
+C|04|Norte
+C|05|Norte
+C|06|Norte
+C|07|Oriente
+C|08|Centro geográfico
+C|09|Centro histórico
+C|10|Centro geográfico
+C|11|Centro geográfico
+C|12|Centro geográfico
+C|13|Oriente
+C|14|Oriente
+C|15|Oriente
+C|16|Oriente
+C|17|Sur
+C|18|Occidente
+C|19|Centro geográfico
+C|20|Sur
+C|21|Oriente
+C|22|Sur
