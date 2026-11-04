@@ -19,7 +19,7 @@ internal object AddressParser {
         Regex("""\b(CRA|CR|CARR|KRA|KR)\b""") to "CARRERA",
         Regex("""\b(AV|AVDA)\b""") to "AVENIDA",
         Regex("""\b(DG|DIAG)\b""") to "DIAGONAL",
-        Regex("""\b(TV|TR|TRANS)\b""") to "TRANSVERSAL",
+        Regex("""\b(TV|TR|TRANS|TRAVESSA|TRAVESA|TRAVESIA)\b""") to "TRANSVERSAL",
         Regex("""\b(AUTOP)\b""") to "AUTOPISTA",
         Regex("""\b(EI|E1)\b""") to "EL",
         // Direcciones que el OCR suele abreviar.
@@ -29,12 +29,14 @@ internal object AddressParser {
         Regex("""\b(E)\b""") to "ESTE",
         Regex("""\b(O)\b""") to "OESTE"
     )
+
+    private val COMUNA_HINT = Regex("""(?i)\bcom\w{1,4}a\s*([0-9lIOoG]{1,2})\b""")
     private val PUNCT = Regex("""[#.,;:_()\-/]+""")
     private val SPACES = Regex("""\s+""")
     private val DIACRITICS = Regex("""[\u0300-\u036f]""")
     private val NUM_PREFIX = Regex("""^(\d+(?:\.\d+)?)""")
     private val LEADING_ZEROS = Regex("""^0+(?=\d)""")
-    private val COMUNA_HINT = Regex("""(?i)\bcomuna\s*(\d{1,2})""")
+    private val ARTICLES = setOf("LA", "EL", "LOS", "LAS", "DE", "DEL", "UN", "UNO")
 
     fun normalize(s: String): String {
         var t = Normalizer.normalize(s, Normalizer.Form.NFD)
@@ -52,10 +54,16 @@ internal object AddressParser {
      *   Calle 49 Norte #8 Norte-75
      */
     fun parse(raw: String): Parsed? {
-        val t = normalize(raw).split(' ').filter { it.isNotEmpty() }
+        val tokens = normalize(raw).split(' ').filter { it.isNotEmpty() }
         var i = 0
-        if (t.isEmpty() || t[0] !in VIAS) return null
+        // Saltar cualquier prefijo de lugar (vereda, barrio, título...) hasta la vía.
+        while (i < tokens.size && tokens[i] !in VIAS) i++
+        if (i >= tokens.size) return null
+        val t = tokens.subList(i, tokens.size)
+        i = 0
         var via = t[i++]
+        // El OCR a veces mete un artículo entre la vía y el número ("Carrera la 3").
+        while (i < t.size && t[i] in ARTICLES) i++
         if (i >= t.size || !t[i][0].isDigit()) return null
         via += " " + t[i++]
 
@@ -92,9 +100,35 @@ internal object AddressParser {
     fun numericPrefix(s: String): Double? =
         NUM_PREFIX.find(s)?.groupValues?.get(1)?.toDoubleOrNull()
 
-    /** Comuna normalizada a dos dígitos ("2" -> "02"). */
+    /** Comuna normalizada a dos dígitos ("2" -> "02"), tolerando errores OCR comunes. */
     fun comunaHint(raw: String): String? =
-        COMUNA_HINT.find(raw)?.groupValues?.get(1)?.toIntOrNull()?.toString()?.padStart(2, '0')
+        COMUNA_HINT.find(raw)?.groupValues?.get(1)?.let { ocrComuna(it) }
+            ?.toIntOrNull()?.toString()?.padStart(2, '0')
+
+    /** "CALLE 72F NORTE" -> "CALLE 72F"; null si no termina en dirección. */
+    fun viaWithoutTrailingDirection(via: String): String? {
+        val original = via.split(' ')
+        val t = original.toMutableList()
+        while (t.size > 2 && t.last() in DIRS) t.removeAt(t.lastIndex)
+        return if (t.size == original.size) null else t.joinToString(" ")
+    }
+
+    /** "CARRERA 37A" -> "CARRERA 37" (o "CARRERA 37A NORTE" -> "CARRERA 37 NORTE"). */
+    fun viaWithoutLetterSuffix(via: String): String? {
+        val t = via.split(' ').toMutableList()
+        for (i in t.indices) {
+            val m = Regex("""^(\d+)[A-Z]$""").find(t[i]) ?: continue
+            t[i] = m.groupValues[1]
+            return t.joinToString(" ")
+        }
+        return null
+    }
+
+    private fun ocrComuna(s: String): String =
+        s.uppercase(Locale.ROOT)
+            .replace('l', '1').replace('I', '1').replace('i', '1')
+            .replace('O', '0').replace('o', '0')
+            .replace('G', '6').replace('g', '6')
 
     private fun isLetterSuffix(s: String): Boolean =
         s.length == 1 && s[0].isLetter()

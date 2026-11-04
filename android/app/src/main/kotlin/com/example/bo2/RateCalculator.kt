@@ -15,4 +15,13 @@ internal object RateCalculator {
         rate < minNormal -> "MALO"
         else -> "REGULAR"
     }
+
+    /**
+     * Heurística anti-OCR: una recogida larga con un viaje muy corto (típicamente
+     * un tramo mal OCRado) invalida la oferta.
+     */
+    fun unreasonablePickup(firstKm: Double?, tripKm: Double?): Boolean {
+        if (firstKm == null || tripKm == null) return false
+        return firstKm >= 10.0 && firstKm > tripKm * 3.0
+    }
 }

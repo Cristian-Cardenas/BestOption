@@ -30,6 +30,8 @@ class BarrioIndex private constructor() {
     private val names = ArrayList<NameEntry>()
     private val viaCrosses = HashMap<String, MutableList<String>>(6000)
     private val viaStats = HashMap<String, MutableList<Pair<Entry, Int>>>(6000)
+    private val zonedNames = HashMap<String, String>(256)
+    private val comunaZones = HashMap<String, String>(32)
 
     constructor(context: Context) : this() {
         try {
@@ -39,11 +41,21 @@ class BarrioIndex private constructor() {
         } catch (e: Exception) {
             Log.e(TAG, "No se pudo cargar el índice de barrios", e)
         }
+        // Índice complementario opcional: nombre de barrio -> zona. Si falta, los
+        // overlay solo muestran el barrio (no se inventa una zona).
+        try {
+            context.assets.open("cali_zonas_index.txt").bufferedReader(Charsets.UTF_8).useLines { lines ->
+                loadZones(lines)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Sin índice de zonas (cali_zonas_index.txt): no se mostrará la zona.", e)
+        }
     }
 
     /** Constructor para pruebas unitarias, sin Android. */
-    internal constructor(lines: Sequence<String>) : this() {
+    internal constructor(lines: Sequence<String>, zones: Sequence<String> = emptySequence()) : this() {
         load(lines)
+        loadZones(zones)
     }
 
     private fun load(lines: Sequence<String>) {
@@ -75,6 +87,32 @@ class BarrioIndex private constructor() {
         )
     }
 
+    /** Zona de un barrio del índice (Norte, Sur, Oriente, Occidente, Centro histórico, Centro geográfico), o null. */
+    fun zonaOf(barrio: String): String? = zonedNames[AddressParser.normalize(barrio)]
+
+    /** Zona de una comuna del índice (usada cuando no hay barrio resuelto), o null. */
+    fun zonaOfComuna(comuna: String): String? =
+        comunaZones[comuna.trim().toIntOrNull()?.toString()?.padStart(2, '0') ?: comuna.trim()]
+
+    private fun loadZones(lines: Sequence<String>) {
+        for (line in lines) {
+            val l = line.trim()
+            if (l.isBlank() || l.startsWith("#")) continue
+            val p = l.split('|')
+            if (p.size < 3) continue
+            val zona = p[2].trim()
+            if (zona.isEmpty()) continue
+            when (p[0]) {
+                "Z" -> zonedNames[AddressParser.normalize(p[1])] = zona
+                "C" -> {
+                    val c = p[1].trim().toIntOrNull()?.toString()?.padStart(2, '0')
+                    if (c != null) comunaZones[c] = zona
+                }
+            }
+        }
+        Log.i(TAG, "BarrioIndex zonas: ${zonedNames.size} barrios, ${comunaZones.size} comunas")
+    }
+
     /** true si la línea parece una dirección o contiene un barrio conocido. */
     fun looksLikeAddress(text: String): Boolean {
         val t = text.trim()
@@ -92,17 +130,34 @@ class BarrioIndex private constructor() {
         if (text.isEmpty()) return null
         val p = AddressParser.parse(text)
         if (p != null) {
-            if (p.plate != null) {
-                overrides[p.via + "|" + p.cross + "|" + p.plate]?.let { return it }
+            resolveVia(p, text)?.let { return it }
+            // Sin dirección al final, el índice sí suele tener la vía ("CALLE 72F NORTE" -> "CALLE 72F").
+            var alt: String? = AddressParser.viaWithoutTrailingDirection(p.via)
+            while (alt != null) {
+                resolveVia(p.copy(via = alt), text)?.let { return it }
+                alt = AddressParser.viaWithoutTrailingDirection(alt)
             }
-            if (p.cross != null) {
-                pairs[p.via + "|" + p.cross]?.let { return it }
-                nearestCross(p)?.let { return it }
+            // El índice puede no tener la vía con su letra pegada: "CARRERA 37A" -> "CARRERA 37".
+            AddressParser.viaWithoutLetterSuffix(p.via)?.let { v ->
+                resolveVia(p.copy(via = v), text)?.let { return it }
             }
-            viaFallback(p, text)?.let { return it }
         }
         return findName(text)?.entry
     }
+
+    private fun resolveVia(p: AddressParser.Parsed, raw: String): Entry? {
+        if (p.plate != null) {
+            overrides[p.via + "|" + p.cross + "|" + p.plate]?.takeUnless { isGenericEntry(it) }?.let { return it }
+        }
+        if (p.cross != null) {
+            pairs[p.via + "|" + p.cross]?.takeUnless { isGenericEntry(it) }?.let { return it }
+            nearestCross(p)?.takeUnless { isGenericEntry(it) }?.let { return it }
+        }
+        return viaFallback(p, raw)
+    }
+
+    private fun isGenericEntry(entry: Entry): Boolean =
+        AddressParser.normalize(entry.barrio) in GENERIC_NAMES
 
     private fun nearestCross(p: AddressParser.Parsed): Entry? {
         val want = AddressParser.numericPrefix(p.cross ?: return null) ?: return null
@@ -137,7 +192,10 @@ class BarrioIndex private constructor() {
         val best = filtered.filter { it.second == top }
         // Si hay empate entre barrios, no se inventa una respuesta.
         if (best.map { it.first.barrio }.distinct().size > 1) return null
-        return best.first().first
+        val winner = best.first().first
+        // Un barrio genérico ("Urbanización", etc.) no es información útil.
+        if (AddressParser.normalize(winner.barrio) in GENERIC_NAMES) return null
+        return winner
     }
 
     private fun findName(text: String): NameEntry? {
@@ -147,6 +205,7 @@ class BarrioIndex private constructor() {
         var bestAt = Int.MAX_VALUE
         for (name in names) {
             if (name.key.length < MIN_NAME_LENGTH) continue
+            if (name.key in GENERIC_NAMES) continue // "Urbanización" suelto no es un barrio.
             var from = 0
             while (true) {
                 val at = n.indexOf(name.key, from)
@@ -181,6 +240,10 @@ class BarrioIndex private constructor() {
         private const val TAG = "BO2Barrio"
         private const val MIN_NAME_LENGTH = 4
         private const val MAX_NEAREST_CROSS = 12.0
+
+        // Nombres de barrio genéricos en el asset: no son información útil y solo
+        // confunden al overlay (una entrada llamada literalmente "Urbanización").
+        private val GENERIC_NAMES = setOf("URBANIZACION", "SECTOR", "BARRIO")
 
         private val ADDRESS_RE = Regex("""(?i)\b(calle|carrera|avenida|diagonal|transversal|autopista|cl|ci|c1|cra|kr|av|dg|tv)\b\.?\s*\d""")
         private val HASH_RE = Regex("""#\s*\d""")

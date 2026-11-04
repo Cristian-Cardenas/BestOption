@@ -45,4 +45,15 @@ class RateCalculatorTest {
         assertNull(RateCalculator.perKm(10000.0, 0.0))
         assertNull(RateCalculator.perKm(0.0, 5.0))
     }
+
+    @Test
+    fun detectsPickupDistanceMismatch() {
+        // Caso real del log: 21 km de recogida con un viaje de 2,2 km (OCR leyó mal).
+        assert(RateCalculator.unreasonablePickup(21.0, 2.2))
+        assert(RateCalculator.unreasonablePickup(10.0, 3.0))
+        assert(!RateCalculator.unreasonablePickup(5.0, 3.0))
+        assert(!RateCalculator.unreasonablePickup(3.0, 2.0))
+        assert(!RateCalculator.unreasonablePickup(null, 3.0))
+        assert(!RateCalculator.unreasonablePickup(21.0, null))
+    }
 }
