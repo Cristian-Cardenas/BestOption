@@ -1,0 +1,24 @@
+# Barrios mas grandes por comuna (2 por comuna, por shape_area del WFS IDESC).
+# Fuente: cali_barrios_index.txt + WFS dapm:pdt_dpa_barrios_sectores.
+C|01|Aguacatal|Terrón Colorado
+C|02|Prados del Norte|Vipasa
+C|03|San Nicolás|San Antonio
+C|04|Flora Industrial|Salomia
+C|05|Villa del Prado - El Guabito|El Sena
+C|06|Ciudadela Floralia|Jorge Eliécer Gaitán
+C|07|Sector Base Aérea|Alfonso Lopez Pumarejo 3a Etapa
+C|08|Industrial|El Troncal
+C|09|Sucre|Guayaquil
+C|10|El Guabal|Cristóbal Colón
+C|11|El Jardín|Villa del Sur
+C|12|Nueva Floresta|El Rodeo
+C|13|Sector Laguna del Pondaje|El Poblado II
+C|14|Manuela Beltrán|Alfonso Bonilla Aragón
+C|15|El Morichal|Ciudad Córdoba
+C|16|Ciudad 2000|Mariano Ramos
+C|17|Lili|Sector Ciudad Universitaria
+C|18|Sector Cuarteles de Nápoles|Sector Alto Jordán
+C|19|San Fernando Viejo|El Refugio
+C|20|Siloé|Lleras Camargo
+C|21|Valle Grande|Nuevo Amanecer
+C|22|Parcelaciones Pance|Urbanización Ciudad Jardín

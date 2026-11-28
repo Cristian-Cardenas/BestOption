@@ -102,7 +102,9 @@ class _OverlayHomePageState extends State<OverlayHomePage> with WidgetsBindingOb
   final _proxCtrl = TextEditingController(text: '2.0');
   bool _saved = false;
   int _offerLogCount = 0;
-  bool _promptedLog = false;
+  bool _accessibilityEnabled = false;
+  Map<String, dynamic>? _manualTap;
+  bool _useManualTap = false;
 
   @override
   void initState() {
@@ -111,6 +113,8 @@ class _OverlayHomePageState extends State<OverlayHomePage> with WidgetsBindingOb
     _refreshState();
     _loadConfig();
     _refreshOfferLogCount();
+    _refreshAccessibilityState();
+    _refreshManualTap();
   }
 
   @override
@@ -124,7 +128,11 @@ class _OverlayHomePageState extends State<OverlayHomePage> with WidgetsBindingOb
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _refreshState();
+    if (state == AppLifecycleState.resumed) {
+      _refreshState();
+      _refreshAccessibilityState();
+      _refreshManualTap();
+    }
   }
 
   Future<void> _refreshState() async {
@@ -192,29 +200,79 @@ class _OverlayHomePageState extends State<OverlayHomePage> with WidgetsBindingOb
   Future<void> _refreshOfferLogCount() async {
     try {
       final n = await _channel.invokeMethod<int>('getOfferLogCount') ?? 0;
+      if (mounted) setState(() => _offerLogCount = n);
+    } on MissingPluginException {
+      // widget test
+    }
+  }
+
+  Future<void> _refreshAccessibilityState() async {
+    try {
+      final enabled = await _channel.invokeMethod<bool>('isAccessibilityServiceEnabled') ?? false;
+      if (mounted) setState(() => _accessibilityEnabled = enabled);
+    } on MissingPluginException {
+      // widget test
+    }
+  }
+
+  Future<void> _openAccessibilitySettings() async {
+    try {
+      await _channel.invokeMethod('openAccessibilitySettings');
+    } on MissingPluginException {
+      // widget test
+    }
+  }
+
+  Future<void> _refreshManualTap() async {
+    try {
+      final pt = await _channel.invokeMethod<Map?>('getManualTap');
+      final use = await _channel.invokeMethod<bool>('isUseManualTap') ?? false;
       if (mounted) {
-        setState(() => _offerLogCount = n);
-        if (n > 0 && !_promptedLog) {
-          _promptedLog = true;
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (!mounted) return;
-            showDialog<void>(
-              context: context,
-              builder: (ctx) => AlertDialog(
-                title: const Text('Ofertas registradas'),
-                content: Text('Hay $n ofertas registradas sin revisar. ¿Querés revisarlas ahora?'),
-                actions: [
-                  TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Después')),
-                  FilledButton(onPressed: () {
-                    Navigator.of(ctx).pop();
-                    _showOfferLog();
-                  }, child: const Text('Revisar')),
-                ],
-              ),
-            );
-          });
-        }
+        setState(() {
+          _manualTap = pt == null ? null : Map<String, dynamic>.from(pt);
+          _useManualTap = use || (pt != null);
+        });
       }
+    } on MissingPluginException {
+      // widget test
+    }
+  }
+
+  Future<void> _startPickTapLocation() async {
+    try {
+      await _channel.invokeMethod('startPickTapLocation');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Toca en pantalla donde está el botón naranja. La zona se guardará automáticamente.'),
+        ));
+      }
+    } on PlatformException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message ?? 'Error')));
+      }
+    } on MissingPluginException {
+      // widget test
+    }
+  }
+
+  Future<void> _clearManualTap() async {
+    try {
+      await _channel.invokeMethod('clearManualTap');
+      if (mounted) {
+        setState(() {
+          _manualTap = null;
+          _useManualTap = false;
+        });
+      }
+    } on MissingPluginException {
+      // widget test
+    }
+  }
+
+  Future<void> _toggleUseManualTap(bool v) async {
+    try {
+      await _channel.invokeMethod('setUseManualTap', {'value': v});
+      if (mounted) setState(() => _useManualTap = v);
     } on MissingPluginException {
       // widget test
     }
@@ -284,94 +342,238 @@ class _OverlayHomePageState extends State<OverlayHomePage> with WidgetsBindingOb
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Ajustes')),
-        body: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
+        appBar: AppBar(
+          title: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('BestOption'),
+              Text(
+                _running ? 'Overlay activo' : 'Overlay detenido',
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: _running ? OverlayApp._accent : OverlayApp._muted,
+                      fontWeight: FontWeight.w500,
+                    ),
+              ),
+            ],
+          ),
+        ),
+        body: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+          child: Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 420),
+              constraints: const BoxConstraints(maxWidth: 460),
               child: Column(
-                mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // ---- Estado / control del servicio ----
-                  Container(
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: OverlayApp._surface,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: OverlayApp._border),
-                    ),
+                  // ---- Estado del servicio ----
+                  _SectionCard(
+                    icon: Icons.layers_outlined,
+                    title: 'Servicio overlay',
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Text(
-                          _permissionGranted
-                              ? 'Permiso de superposición concedido'
-                              : 'Falta permiso de superposición',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w500,
-                            color: _permissionGranted ? OverlayApp._accent : Theme.of(context).colorScheme.error,
-                          ),
+                        Row(
+                          children: [
+                            _StatusDot(active: _permissionGranted),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                _permissionGranted
+                                    ? 'Permiso de superposición concedido'
+                                    : 'Falta permiso de superposición',
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w500,
+                                  color: _permissionGranted ? OverlayApp._accent : Theme.of(context).colorScheme.error,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                         const SizedBox(height: 14),
-                        FilledButton.icon(
-                          onPressed: _start,
-                          icon: const Icon(Icons.play_arrow),
-                          label: Text(_permissionGranted ? 'Iniciar' : 'Conceder permiso'),
-                        ),
-                        const SizedBox(height: 10),
-                        OutlinedButton.icon(
-                          onPressed: _running ? _stop : null,
-                          icon: const Icon(Icons.stop),
-                          label: const Text('Detener'),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: FilledButton.icon(
+                                onPressed: _start,
+                                icon: Icon(_permissionGranted ? Icons.play_arrow : Icons.lock_open),
+                                label: Text(_permissionGranted ? 'Iniciar' : 'Conceder permiso'),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                onPressed: _running ? _stop : null,
+                                icon: const Icon(Icons.stop),
+                                label: const Text('Detener'),
+                              ),
+                            ),
+                          ],
                         ),
                       ],
                     ),
                   ),
-                  const SizedBox(height: 20),
-                  const Divider(),
                   const SizedBox(height: 16),
 
                   // ---- Umbrales ----
-                  Text('Umbrales', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
-                  const SizedBox(height: 4),
-                  Text(
-                    'COP/km: menor que el mínimo = MALO · entre = REGULAR · mayor que el máximo = BUENO.',
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(color: OverlayApp._muted, height: 1.4),
+                  _SectionCard(
+                    icon: Icons.tune,
+                    title: 'Umbrales de tarifa',
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          'COP/km: menor que el mínimo = MALO · entre = REGULAR · mayor que el máximo = BUENO.',
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(color: OverlayApp._muted, height: 1.4),
+                        ),
+                        const SizedBox(height: 14),
+                        _field(_minCtrl, 'Mínimo normal (COP/km)', Icons.trending_down),
+                        const SizedBox(height: 10),
+                        _field(_maxCtrl, 'Máximo normal (COP/km)', Icons.trending_up),
+                        const SizedBox(height: 14),
+                        Text('Distancia (primer km)', style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Menor que el límite = Cerca · mayor que el límite = Lejos.',
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(color: OverlayApp._muted, height: 1.4),
+                        ),
+                        const SizedBox(height: 10),
+                        _field(_proxCtrl, 'Límite Cerca/Lejos (km)', Icons.straighten),
+                        const SizedBox(height: 16),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                onPressed: _resetConfig,
+                                icon: const Icon(Icons.restore),
+                                label: const Text('Restaurar'),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: FilledButton.icon(
+                                onPressed: _saveConfig,
+                                icon: Icon(_saved ? Icons.check : Icons.save_outlined),
+                                label: Text(_saved ? 'Guardado' : 'Guardar'),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
                   const SizedBox(height: 16),
-                  _field(_minCtrl, 'Mínimo normal (COP/km)'),
-                  const SizedBox(height: 12),
-                  _field(_maxCtrl, 'Máximo normal (COP/km)'),
-                  const SizedBox(height: 18),
-                  Text('Distancia (primer km)', style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Menor que el límite = Cerca · mayor que el límite = Lejos.',
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(color: OverlayApp._muted, height: 1.4),
+
+                  // ---- Accesibilidad (auto-click) ----
+                  _SectionCard(
+                    icon: Icons.touch_app,
+                    title: 'Auto-click "Seguir aceptando"',
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            _StatusDot(active: _accessibilityEnabled),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                _accessibilityEnabled
+                                    ? 'Accesibilidad activada'
+                                    : 'Accesibilidad desactivada',
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w500,
+                                  color: _accessibilityEnabled ? OverlayApp._accent : Theme.of(context).colorScheme.error,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        OutlinedButton.icon(
+                          onPressed: _accessibilityEnabled ? null : _openAccessibilitySettings,
+                          icon: const Icon(Icons.settings_accessibility),
+                          label: Text(_accessibilityEnabled ? 'Activado' : 'Abrir ajustes'),
+                        ),
+                        if (!_accessibilityEnabled) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            'Actívalo en Ajustes > Accesibilidad > Aplicaciones instaladas > BestOption. '
+                            'Se desactiva tras cada reinstalación.',
+                            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: OverlayApp._muted, height: 1.4),
+                          ),
+                        ],
+                      ],
+                    ),
                   ),
-                  const SizedBox(height: 14),
-                  _field(_proxCtrl, 'Límite Cerca/Lejos (km)'),
-                  const SizedBox(height: 20),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: FilledButton.tonal(onPressed: _resetConfig, child: const Text('Restaurar')),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: FilledButton(onPressed: _saveConfig, child: Text(_saved ? 'Guardado ✓' : 'Guardar')),
-                      ),
-                    ],
+                  const SizedBox(height: 16),
+
+                  // ---- Zona de click manual ----
+                  _SectionCard(
+                    icon: Icons.my_location,
+                    title: 'Zona de click manual',
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          'Si el auto-click no detecta el botón, elige tú mismo el punto de la pantalla donde tocar cuando aparezca el diálogo.',
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(color: OverlayApp._muted, height: 1.4),
+                        ),
+                        const SizedBox(height: 12),
+                        if (_manualTap != null) ...[
+                          Row(
+                            children: [
+                              _StatusDot(active: _useManualTap),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  'Punto guardado: X=${_manualTap!['x']}, Y=${_manualTap!['y']}',
+                                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  onPressed: () => _toggleUseManualTap(!_useManualTap),
+                                  icon: Icon(_useManualTap ? Icons.check_box : Icons.check_box_outline_blank),
+                                  label: Text(_useManualTap ? 'Zona activa' : 'Usar zona'),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  onPressed: _clearManualTap,
+                                  icon: const Icon(Icons.delete_outline),
+                                  label: const Text('Borrar'),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                        ],
+                        FilledButton.icon(
+                          onPressed: _startPickTapLocation,
+                          icon: const Icon(Icons.ads_click),
+                          label: Text(_manualTap == null ? 'Elegir punto de click' : 'Volver a elegir'),
+                        ),
+                      ],
+                    ),
                   ),
-                  const SizedBox(height: 12),
-                  OutlinedButton.icon(
-                    onPressed: _showOfferLog,
-                    icon: const Icon(Icons.list_alt),
-                    label: Text('Ofertas registradas ($_offerLogCount)'),
+                  const SizedBox(height: 16),
+
+                  // ---- Registros ----
+                  _SectionCard(
+                    icon: Icons.receipt_long,
+                    title: 'Registros',
+                    child: OutlinedButton.icon(
+                      onPressed: _showOfferLog,
+                      icon: const Icon(Icons.list_alt),
+                      label: Text('Ofertas registradas ($_offerLogCount)'),
+                    ),
                   ),
                 ],
               ),
@@ -380,9 +582,71 @@ class _OverlayHomePageState extends State<OverlayHomePage> with WidgetsBindingOb
         ),
       );
 
-  Widget _field(TextEditingController c, String label) => TextField(
+  Widget _field(TextEditingController c, String label, [IconData? icon]) => TextField(
         controller: c,
         keyboardType: TextInputType.number,
-        decoration: InputDecoration(labelText: label),
+        decoration: InputDecoration(
+          labelText: label,
+          prefixIcon: icon == null ? null : Icon(icon, size: 18, color: OverlayApp._muted),
+        ),
       );
+}
+
+// ---- Widgets auxiliares ----
+class _SectionCard extends StatelessWidget {
+  const _SectionCard({required this.icon, required this.title, required this.child});
+  final IconData icon;
+  final String title;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: OverlayApp._surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: OverlayApp._border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 18, color: OverlayApp._accent),
+              const SizedBox(width: 8),
+              Text(
+                title,
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: OverlayApp._text,
+                    ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          child,
+        ],
+      ),
+    );
+  }
+}
+
+class _StatusDot extends StatelessWidget {
+  const _StatusDot({required this.active});
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = active ? OverlayApp._accent : const Color(0xFFFF6B5E);
+    return Container(
+      width: 10,
+      height: 10,
+      decoration: BoxDecoration(
+        color: color,
+        shape: BoxShape.circle,
+        boxShadow: [BoxShadow(color: color.withValues(alpha: 0.5), blurRadius: 6)],
+      ),
+    );
+  }
 }

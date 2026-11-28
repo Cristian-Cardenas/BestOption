@@ -95,7 +95,75 @@ muestra `barrio · Zona` y colorea la zona/título de la tarjeta según la comun
 
 El mapeo no es oficial IDESC; es una decisión de producto.
 
-## Cambios clave (cronología abreviada)
+## Estado del log offline (04/11/2026)
+
+`files/offers_log.jsonl` lleva 237 registros desde el 2026-11-03 18:19 hasta 2026-11-04 21:59, en orden cronológico ascendente por diseño (append-only).
+
+- 127 MALO · 60 BUENO · 50 REGULAR
+- 179 Cerca · 58 Lejos
+- 161/237 con barrio de recogida resuelto; 141/237 con barrio de destino.
+- 19/237 con `displayedRate` (tarifa visible de la app); 0 pares fuera de orden temporal.
+- Muchos duplicados consecutivos son reapariciones legítimas de la misma oferta (confirmado con el dueño).
+- `flutter analyze` OK; `:app:testDebugUnitTest` verdoso.
+
+No requiere reordenamiento ni dedup por ahora.
+
+5. **Fix overlay + auto-aceptar** (2026-11-09, sin commitear aún):
+   - `AddressLines.joinComuna`: une la comuna cuando el OCR la deja sola en la línea siguiente
+     ("Parada de Autobús Cl 62A entre Kr 1B4 y 1B5," / "Comuna 5").
+   - El overlay ya no se muestra con "—" antes de que el OCR tenga al menos una dirección.
+   - `AutoAcceptService`: AccessibilityService que detecta "Seguir aceptando solicitudes"
+     (DiDi Conductor) y hace click. Requiere activación manual en Ajustes > Accesibilidad;
+     botón "Activar acceso automático" en la app.
+6. **Fix direcciones + COP/km grande** (2026-11-09, sin commitear aún):
+   - `looksLikeAddress` ahora acepta direcciones que `AddressParser.parse` entiende
+     (toleran artículos OCR: "Cra. la 12", "Cra. l 70").
+   - Cuando no hay barrio ni texto para una dirección, el overlay muestra "Sin dirección"
+     en gris en vez del guion "—".
+   - El número de COP/km pasa de 15f a 24f para leer de lejos.
+   - Diagnóstico desde los logs: el "—" persistente venía de frames donde el OCR aún no
+     capturó el destino, o de destinos que son negocios/municipios sin comuna ni barrio.
+   - `AddressLines.joinComuna` ahora acepta cualquier línea que contenga comuna (no solo
+     "Comuna N" pura), para capturar la comuna cuando el OCR la parte en otra línea.
+   - `MAX_COMUNA_GAP` aumentado de 90 a 150px para capturar comunas más lejanas.
+   - Direcciones en municipios vecinos (Yumbo, Palmira, Jamundí, Candelaria, Florida)
+     ya no se asignan zona de Cali: `BarrioIndex.resolve` devuelve null si el texto contiene
+     un municipio vecino, y el overlay muestra "Fuera de Cali" en gris.
+   - `findAddressBelow` ahora verifica si alguna línea cercana menciona un municipio vecino
+     (Salento, Guabinas, etc.) y si sí, no resuelve (evita asignar zona de Cali a Yumbo).
+   - Reintento 3 veces antes de mostrar "Sin dirección": muestra "—" durante 3 frames,
+     solo después "Sin dirección".
+   - Auto-aceptar "Seguir aceptando" mejorado: busca en el árbol de accesibilidad completo
+     (no solo en ev.text) para detectar el botón naranja.
+   - Agregado debug para el destino (similar al pickup) para diagnosticar por qué no se
+     captura la comuna en líneas separadas.
+   - Reintento 3 veces antes de mostrar "Sin dirección": si no se lee dirección, se muestran
+     "—" durante 3 frames; solo después se muestra "Sin dirección".
+7. **Sugerencia de barrios por comuna** (2026-11-09, sin commitear aún):
+   - Nuevo asset `cali_comunas_index.txt` (generado por `tools/build_cali_comunas_index.mjs`
+     con los 2 barrios más grandes por comuna usando shape_area del WFS IDESC).
+   - `BarrioIndex.barriosOfComuna(c)` devuelve esos barrios.
+   - Cuando el overlay no resuelve un barrio (negocio/conjunto sin comuna), muestra
+     `barrio1 · barrio2 · zona` en vez de "Sin dirección".
+8. **Fix comuna partida / precio / auto-aceptar** (2026-11-23, sin commitear aún):
+   - `AddressLines.comunaText(line, nextLine)`: lee "Comuna N" tolerando que el número
+     quede solo en la línea siguiente (salto de línea del OCR). Antes "… , Comuna" + "19"
+     daba "Sin dirección"; ahora resuelve C19 y muestra 2 barrios + zona.
+   - `OverlayService.findAddressBelow` reescrito: usa `looksLikeAddress` para la dirección,
+     y si no hay barrio busca una comuna (posiblemente partida en dos líneas) para mostrar
+     zona + barrios sugeridos. Nuevo `findComunaText`.
+   - `RateCalculator.repairDistance(km, minutes)`: corrige distancias donde el OCR perdió un
+     dígito cuando la velocidad implícita es absurda (ej. "11,5 km" leído "1,5 km" en 24 min
+     → COP/km 3317; ahora se repara a 11,5 km y el COP/km queda correcto). Se aplica en
+     `extractTrip` a cada tramo.
+   - `AutoAcceptService` reescrito: escucha estado/contenido/click, espera 200 ms para que
+     asiente la UI, recorre ventana activa + ventanas interactivas, busca por texto o
+     `contentDescription` ("seguir aceptando", "recibir solicitudes", "seguir recibiendo"),
+     hace click en el ancestro clickeable y, si no hay, toca el centro con gesto.
+   - `accessibility_service_config.xml`: `canPerformGestures=true`,
+     `flagRetrieveInteractiveWindows|flagReportViewIds`, eventos de click.
+   - Tests nuevos: `AddressLinesTest` (comuna partida) y `RateCalculatorTest.repairDistance`.
+
 
 0. Limpieza de material IDESC (2026-11-04) — el PDF del mapa, sus renders/crops, las clasificaciones
    automáticas por barrio/comuna y el mini-proyecto `tools/zonas` (node_modules, barrios.json, comunas.json)

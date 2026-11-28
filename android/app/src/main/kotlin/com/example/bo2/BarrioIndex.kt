@@ -32,6 +32,8 @@ class BarrioIndex private constructor() {
     private val viaStats = HashMap<String, MutableList<Pair<Entry, Int>>>(6000)
     private val zonedNames = HashMap<String, String>(256)
     private val comunaZones = HashMap<String, String>(32)
+    private val comunaBarrios = HashMap<String, List<String>>(32)
+    private val aliasEntries = HashMap<String, Entry>(64)
 
     constructor(context: Context) : this() {
         try {
@@ -50,12 +52,37 @@ class BarrioIndex private constructor() {
         } catch (e: Exception) {
             Log.w(TAG, "Sin índice de zonas (cali_zonas_index.txt): no se mostrará la zona.", e)
         }
+        // Índice complementario opcional: 2 barrios principales por comuna, para
+        // mostrar "por dónde es" cuando la dirección es un negocio sin barrio.
+        try {
+            context.assets.open("cali_comunas_index.txt").bufferedReader(Charsets.UTF_8).useLines { lines ->
+                loadComunas(lines)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Sin índice de comunas (cali_comunas_index.txt): no se sugerirán barrios.", e)
+        }
+        generateAliases()
     }
 
     /** Constructor para pruebas unitarias, sin Android. */
     internal constructor(lines: Sequence<String>, zones: Sequence<String> = emptySequence()) : this() {
         load(lines)
         loadZones(zones)
+        generateAliases()
+    }
+
+    /**
+     * Constructor para pruebas unitarias con los tres índices.
+     */
+    internal constructor(
+        lines: Sequence<String>,
+        zones: Sequence<String>,
+        comunas: Sequence<String>
+    ) : this() {
+        load(lines)
+        loadZones(zones)
+        loadComunas(comunas)
+        generateAliases()
     }
 
     private fun load(lines: Sequence<String>) {
@@ -94,6 +121,39 @@ class BarrioIndex private constructor() {
     fun zonaOfComuna(comuna: String): String? =
         comunaZones[comuna.trim().toIntOrNull()?.toString()?.padStart(2, '0') ?: comuna.trim()]
 
+    /** Barrios principales de una comuna (para mostrar "por dónde es" sin barrio), o lista vacía. */
+    fun barriosOfComuna(comuna: String): List<String> =
+        comunaBarrios[comuna.trim().toIntOrNull()?.toString()?.padStart(2, '0') ?: comuna.trim()] ?: emptyList()
+
+    /**
+     * Genera alias para barrios con sufijo numérico/romano cuando todos tienen la misma comuna.
+     * Ej: "Petecuy I/II/III" (Comuna 06) -> alias "Petecuy" (Comuna 06).
+     * También registra la zona del alias si el barrio original la tiene.
+     */
+    private fun generateAliases() {
+        val byPrefix = HashMap<String, MutableList<Entry>>()
+        for (name in names) {
+            val prefix = name.key.replace(Regex("""\s+(I|II|III|IV|V|\d+[A-Z]?)$"""), "").trim()
+            if (prefix != name.key && prefix.length >= MIN_NAME_LENGTH) {
+                byPrefix.getOrPut(prefix) { ArrayList() }.add(name.entry)
+            }
+        }
+        for ((prefix, entries) in byPrefix) {
+            val comunas = entries.map { it.comuna }.distinct()
+            if (comunas.size == 1) {
+                names.add(NameEntry(prefix, entries.first()))
+                val zona = zonedNames[AddressParser.normalize(entries.first().barrio)]
+                if (zona != null && zona.isNotEmpty()) zonedNames[prefix] = zona
+            }
+        }
+        Log.i(TAG, "BarrioIndex alias: ${byPrefix.count { it.value.map { e -> e.comuna }.distinct().size == 1 }} generados")
+    }
+
+    private fun isOutsideCali(text: String): Boolean {
+        val n = text.uppercase()
+        return setOf("YUMBO", "PALMIRA", "JAMUNDI", "CANDELARIA", "FLORIDA", "SALENTO", "GUABINAS", "GUABIN", "HORMIGUERO").any { n.contains(it) }
+    }
+
     private fun loadZones(lines: Sequence<String>) {
         for (line in lines) {
             val l = line.trim()
@@ -113,6 +173,21 @@ class BarrioIndex private constructor() {
         Log.i(TAG, "BarrioIndex zonas: ${zonedNames.size} barrios, ${comunaZones.size} comunas")
     }
 
+    private fun loadComunas(lines: Sequence<String>) {
+        for (line in lines) {
+            val l = line.trim()
+            if (l.isBlank() || l.startsWith("#")) continue
+            val p = l.split('|')
+            if (p[0] != "C" || p.size < 4) continue
+            val c = p[1].trim().toIntOrNull()?.toString()?.padStart(2, '0') ?: continue
+            val b1 = p[2].trim()
+            val b2 = p[3].trim()
+            val list = listOf(b1, b2).filter { it.isNotEmpty() }
+            if (list.isNotEmpty()) comunaBarrios[c] = list
+        }
+        Log.i(TAG, "BarrioIndex comunas: ${comunaBarrios.size} comunas con barrios sugeridos")
+    }
+
     /** true si la línea parece una dirección o contiene un barrio conocido. */
     fun looksLikeAddress(text: String): Boolean {
         val t = text.trim()
@@ -121,13 +196,17 @@ class BarrioIndex private constructor() {
         if (ADDRESS_RE.containsMatchIn(t)) return true
         if (HASH_RE.containsMatchIn(t)) return true
         if (COMUNA_RE.containsMatchIn(t)) return true
+        // El parser ya tolera artículos y errores de OCR ("Cra. la 12", "Cra. l 70").
+        if (AddressParser.parse(t) != null) return true
         return findName(t) != null
     }
 
-    /** Resuelve una dirección OCR a barrio/comuna, o null si no hay coincidencia. */
+    /** Resuelve una dirección OCR a barrio/comuna, o null si no hay coincidencia o es de un municipio vecino. */
     fun resolve(raw: String): Entry? {
         val text = raw.trim()
         if (text.isEmpty()) return null
+        // Si la dirección es de un municipio vecino o barrio de municipio vecino, no resolver.
+        if (isOutsideCali(text)) return null
         val p = AddressParser.parse(text)
         if (p != null) {
             resolveVia(p, text)?.let { return it }

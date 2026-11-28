@@ -66,7 +66,9 @@ class OverlayService : Service() {
         private const val PROX_LIMIT = 2.0  // primer km: <= límite = Cerca, > límite = Lejos
         private const val INVALID_HIDE_AFTER_FRAMES = 2 // lecturas sin ruta antes de ocultar (anti-parpadeo)
         private const val MAX_ADDRESS_GAP = 170           // píxeles (ancho OCR 720) entre tramo y dirección
+        private const val MAX_COMUNA_GAP = 150            // píxeles entre la dirección y su "Comuna N" partida
         private val COMUNA_HINT = Regex("""(?i)\bcomuna\s*(\d{1,2})""")
+        private val HAS_COMUNA = Regex("""(?i)\bcomuna\b""")
 
         // Rangos amplios para descartar números que no son tarifas de viaje.
         private const val MIN_FARE = 1000.0
@@ -100,6 +102,11 @@ class OverlayService : Service() {
     private val channelId = "overlay_service"
     private val notificationId = 1001
 
+    // Reintentos antes de mostrar "Sin dirección".
+    private var pickupMissFrames = 0
+    private var destMissFrames = 0
+    private val MAX_MISS_FRAMES = 3
+
     // Captura de pantalla
     private var mediaProjection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
@@ -120,6 +127,7 @@ class OverlayService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        AutoAcceptService.overlayActive = false
         createNotificationChannel()
         val notification = Notification.Builder(this, channelId)
             .setContentTitle("BO2 Overlay activo")
@@ -170,6 +178,14 @@ class OverlayService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    /** Si el usuario cierra la app desde recientes, se detiene el overlay y el auto-click. */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        AutoAcceptService.overlayActive = false
+        Log.i(TAG, "app removida de recientes: se detiene overlay/auto-click")
+        stopSelf()
+        super.onTaskRemoved(rootIntent)
+    }
 
     // ------------------------------------------------------------------
     // Overlay (solo se muestra cuando hay un precio detectado)
@@ -310,6 +326,12 @@ class OverlayService : Service() {
         val rateD = stat("COP/KM")
         rateValue = rateD.t2
         rateBox = rateD.t1
+        // Número de COP/km más grande para leer de lejos.
+        rateValue?.textSize = 24f
+        rateValue?.setPadding(
+            (7f * density).toInt(), (2f * density).toInt(),
+            (7f * density).toInt(), (2f * density).toInt()
+        )
         val stopsD = stat("PARADAS")
         stopsValue = stopsD.t2
         stopsBox = stopsD.t1
@@ -420,6 +442,7 @@ class OverlayService : Service() {
         val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         mediaProjection = mpm.getMediaProjection(resultCode, resultData)
         val projection = mediaProjection ?: return
+        AutoAcceptService.overlayActive = true
         projection.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() {
                 stopCaptureResources()
@@ -618,7 +641,9 @@ class OverlayService : Service() {
                 if (!text.lowercase().contains("min")) continue
                 val minM = MIN_VALUE_REGEX.find(text) ?: continue
                 val minutes = ocrNumber(minM.groupValues[1]).toDoubleOrNull() ?: continue
-                val km = DistanceParser.km(text) ?: continue
+                val rawKm = DistanceParser.km(text) ?: continue
+                val km = RateCalculator.repairDistance(rawKm, minutes)
+                if (km != rawKm) Log.d(TAG, "km reparado: $rawKm -> $km (${minutes} min)")
                 Log.d(TAG, "tripLine: '${text}' -> ${km} km, ${minutes} min")
                 legs.add(Leg(box?.top ?: 0, km, minutes))
             }
@@ -669,6 +694,13 @@ class OverlayService : Service() {
         val destAddress = if (usablePixels && destLeg != null) {
             findAddressBelow(destLeg.top, Int.MAX_VALUE, allLines)
         } else null
+        if (destAddress == null && destLeg != null) {
+            val nearby = allLines
+                .filter { it.top > destLeg.top && it.top - destLeg.top <= MAX_ADDRESS_GAP }
+                .sortedBy { it.top }
+                .joinToString(" || ") { "${it.top}:${it.text.take(28)}" }
+            Log.d(TAG, "sin dirección destino (${destLeg.top}): $nearby")
+        }
         if (pickupAddress == null && pickupLeg != null && destLeg != null) {
             val nearby = allLines
                 .filter { it.top > pickupLeg.top && it.top < destLeg.top }
@@ -680,14 +712,42 @@ class OverlayService : Service() {
     }
 
     private fun findAddressBelow(legTop: Int, beforeTop: Int, lines: List<LineInfo>): String? {
-        var best: LineInfo? = null
-        for (l in lines) {
-            if (l.top <= legTop + 4 || l.top >= beforeTop) continue
-            if (l.top - legTop > MAX_ADDRESS_GAP) continue
-            if (!barrioIndex.looksLikeAddress(l.text)) continue
-            if (best == null || l.top < best.top) best = l
+        val nearby = lines
+            .filter { it.top > legTop + 4 && it.top < beforeTop && it.top - legTop <= MAX_ADDRESS_GAP }
+            .sortedBy { it.top }
+        if (nearby.isEmpty()) return null
+        // Si alguna línea cercana menciona un municipio vecino, no resolver.
+        if (nearby.any { isOutsideCali(it.text) }) return null
+
+        // 1) Línea que parece una dirección real.
+        val addrIdx = nearby.indexOfFirst { barrioIndex.looksLikeAddress(it.text) }
+        if (addrIdx >= 0) {
+            val addr = nearby[addrIdx]
+            if (COMUNA_HINT.containsMatchIn(addr.text)) return addr.text.trim()
+            // La comuna puede estar en una línea siguiente y, además, con el número
+            // solo en la línea de abajo ("... Comuna" + "19").
+            val comuna = findComunaText(nearby, addrIdx, addr.top)
+            return if (comuna != null) AddressLines.joinComuna(addr.text, comuna) else addr.text.trim()
         }
-        return best?.text?.trim()
+
+        // 2) No hay dirección clara, pero puede haber una comuna (incluso partida)
+        //    que permite mostrar la zona y dos barrios sugeridos.
+        val coIdx = nearby.indexOfFirst { HAS_COMUNA.containsMatchIn(it.text) }
+        if (coIdx < 0) return null
+        return findComunaText(nearby, coIdx, nearby[coIdx].top)
+    }
+
+    /**
+     * Devuelve "Comuna N" a partir de una línea cercana, tolerando que el número
+     * haya quedado solo en la línea siguiente por un salto de línea del OCR.
+     */
+    private fun findComunaText(lines: List<LineInfo>, fromIdx: Int, anchorTop: Int): String? {
+        for (i in fromIdx until lines.size) {
+            val l = lines[i]
+            if (l.top - anchorTop > MAX_COMUNA_GAP) break
+            AddressLines.comunaText(l.text, lines.getOrNull(i + 1)?.text)?.let { return it }
+        }
+        return null
     }
 
     private data class Leg(val top: Int, val km: Double, val min: Double)
@@ -772,6 +832,13 @@ class OverlayService : Service() {
 
     private val RED_COMUNAS = setOf("06", "01", "07", "13", "14", "15", "16", "20", "21", "22")
     private val ORANGE_COMUNAS = setOf("18", "02")
+    private val OUTSIDE_CALI = setOf("YUMBO", "PALMIRA", "JAMUNDI", "CANDELARIA", "FLORIDA", "SALENTO", "GUABINAS", "GUABIN", "HORMIGUERO")
+
+    private fun isOutsideCali(text: String?): Boolean {
+        if (text.isNullOrBlank()) return false
+        val n = text.uppercase()
+        return OUTSIDE_CALI.any { n.contains(it) }
+    }
 
     private fun comunaColor(comuna: String?): Int = when {
         comuna == null -> Color.rgb(139, 149, 168)
@@ -802,24 +869,48 @@ class OverlayService : Service() {
         value: TextView?,
         label: String,
         entry: BarrioIndex.Entry?,
-        fallback: String?
+        fallback: String?,
+        isPickup: Boolean = false
     ) {
         val comuna = entry?.comuna?.toIntOrNull()?.toString()?.padStart(2, '0')
             ?: fallback?.let { COMUNA_HINT.find(it)?.groupValues?.get(1)?.toIntOrNull()?.toString()?.padStart(2, '0') }
-        val comunaColor = comunaColor(comuna)
+        val barrio = entry?.barrio ?: fallback?.replace("\n", " ")?.trim()
+        val outside = isOutsideCali(barrio) || isOutsideCali(fallback)
+        val comunaColor = if (outside) Color.rgb(139, 149, 168) else comunaColor(comuna)
         title?.text = if (comuna != null) "$label · C${comuna.trimStart('0')}" else label
         title?.setTextColor(comunaColor)
-        val barrio = entry?.barrio ?: fallback?.replace("\n", " ")?.trim()
-        val zone = entry?.let { barrioIndex.zonaOf(it.barrio) }
-            ?: comuna?.let { barrioIndex.zonaOfComuna(it) }
+        val zone = if (outside) null else (entry?.let { barrioIndex.zonaOf(it.barrio) }
+            ?: comuna?.let { barrioIndex.zonaOfComuna(it) })
+        val suggested = if (barrio == null || outside) emptyList() else (comuna?.let { barrioIndex.barriosOfComuna(it) } ?: emptyList())
+        // Si el texto capturado es solo "Comuna N", no se muestra como nombre de barrio.
+        val isComunaOnly = barrio?.matches(Regex("""(?i)^\s*comuna\s*\d{1,2}\s*$""")) == true
+        val displayBarrio = if (isComunaOnly) null else barrio
+        // Reintentar 3 veces antes de mostrar "Sin dirección".
+        val missFrames = if (isPickup) pickupMissFrames else destMissFrames
+        val hasInfo = displayBarrio != null || zone != null || suggested.isNotEmpty()
+        if (!hasInfo) {
+            if (isPickup) pickupMissFrames++ else destMissFrames++
+        } else {
+            if (isPickup) pickupMissFrames = 0 else destMissFrames = 0
+        }
+        val showSinDireccion = (if (isPickup) pickupMissFrames else destMissFrames) >= MAX_MISS_FRAMES
         value?.apply {
             text = when {
-                barrio != null && zone != null -> "$barrio · $zone"
-                barrio != null -> barrio
+                outside -> (displayBarrio ?: "Fuera de Cali")
+                displayBarrio != null && zone != null -> "$displayBarrio · $zone"
+                displayBarrio != null -> displayBarrio
+                suggested.isNotEmpty() && zone != null -> "${suggested.joinToString(" · ")} · $zone"
+                suggested.isNotEmpty() -> suggested.joinToString(" · ")
                 zone != null -> zone
-                else -> "—"
+                !hasInfo && showSinDireccion -> "Sin dirección"
+                !hasInfo -> "—"
+                else -> "Sin dirección"
             }
-            if (zone != null && barrio != null) {
+            if (outside) {
+                setTextColor(Color.rgb(139, 149, 168))
+            } else if (displayBarrio == null && zone == null && suggested.isEmpty()) {
+                setTextColor(Color.rgb(139, 149, 168))
+            } else if (zone != null && displayBarrio != null) {
                 setTextColor(Color.WHITE)
                 val full = text
                 val idx = full.lastIndexOf(zone!!)
@@ -908,6 +999,36 @@ class OverlayService : Service() {
     }
 
     private fun evaluate(result: com.google.mlkit.vision.text.Text) {
+        // Detectar el diálogo de DiDi "Seguir aceptando solicitudes" por OCR y tocar.
+        val ocrText = result.text.lowercase()
+        val autoAcceptDialog = ocrText.contains("seguir aceptando") ||
+            (ocrText.contains("rechazado") && ocrText.contains("solicitudes")) ||
+            ocrText.contains("varias solicitudes")
+        if (autoAcceptDialog) {
+            // Texto exacto que disparó la detección, para log y aviso en pantalla.
+            val matchedLine = result.textBlocks
+                .flatMap { it.lines }
+                .map { it.text }
+                .firstOrNull { line ->
+                    val t = line.lowercase()
+                    t.contains("seguir aceptando") || t.contains("rechaz") || t.contains("varias solicitudes")
+                }
+            val reason = matchedLine?.take(60) ?: ocrText.take(60)
+            Log.i(TAG, "diálogo auto-aceptar detectado por OCR | visto='$reason'")
+            mainHandler.post {
+                val svc = AutoAcceptService.instance
+                if (svc != null) {
+                    val tapped = svc.triggerTap(reason)
+                    Log.i(TAG, "auto-accept triggerTap=$tapped")
+                } else {
+                    Log.w(TAG, "servicio de accesibilidad no activo")
+                }
+            }
+            // Ocultar el overlay de precio mientras está el diálogo.
+            setOverlayVisible(false)
+            return
+        }
+
         // Buscar la linea con MAYOR altura que tenga formato de monto (precio grande).
         var bestLine: Text.Line? = null
         var bestHeight = 0f
@@ -1001,54 +1122,58 @@ class OverlayService : Service() {
         if (pendingFrames >= SHOW_AFTER_FRAMES) {
             val pickupAddress = trip?.pickupAddress
             val destAddress = trip?.destAddress
-            val pickupEntry = pickupAddress?.let { barrioIndex.resolve(it) }
-            val destEntry = destAddress?.let { barrioIndex.resolve(it) }
+            // No mostrar el overlay con "—" mientras el OCR aún no tuvo tiempo de leer
+            // las direcciones: se espera a tener al menos una.
+            if (pickupAddress != null || destAddress != null) {
+                val pickupEntry = pickupAddress?.let { barrioIndex.resolve(it) }
+                val destEntry = destAddress?.let { barrioIndex.resolve(it) }
 
-            setOverlayVisible(true)
-            renderAddress(inicioTitle, inicioValue, "Inicio", pickupEntry, pickupAddress)
-            renderAddress(destinoTitle, destinoValue, "Destino", destEntry, destAddress)
+                setOverlayVisible(true)
+                renderAddress(inicioTitle, inicioValue, "Inicio", pickupEntry, pickupAddress, true)
+                renderAddress(destinoTitle, destinoValue, "Destino", destEntry, destAddress, false)
 
-            val prox = firstKm?.let { classifyProximity(it) }
-            val rateText = rate?.let { "%.0f".format(it) }
-            renderMetric(proxValue, prox, prox?.let { proximityColor(it) })
-            renderMetric(rateValue, rateText, verdict?.let { verdictColor(it) })
+                val prox = firstKm?.let { classifyProximity(it) }
+                val rateText = rate?.let { "%.0f".format(it) }
+                renderMetric(proxValue, prox, prox?.let { proximityColor(it) })
+                renderMetric(rateValue, rateText, verdict?.let { verdictColor(it) })
 
-            if (shownPrice != amountStr) {
-                shownPrice = amountStr
-                Log.i(
-                    TAG,
-                    "RESULT price=$price km=$kmSum tripKm=${trip?.tripKm} min=$minSum prox=$prox rate=$rateText($verdict) stops=${stopsInfo?.first}"
-                )
-                Log.i(
-                    TAG,
-                    "ADDR inicio='$pickupAddress' -> ${pickupEntry?.barrio} (C${pickupEntry?.comuna}); destino='$destAddress' -> ${destEntry?.barrio} (C${destEntry?.comuna})"
-                )
-                // Persistir la oferta detectada para revisión offline posterior.
-                runCatching {
-                    offerLogger.append(
-                        OfferLogEntry(
-                            ts = System.currentTimeMillis(),
-                            price = price,
-                            kmSum = kmSum ?: 0.0,
-                            tripKm = trip?.tripKm,
-                            minSum = minSum ?: 0.0,
-                            firstKm = firstKm,
-                            prox = prox,
-                            rate = rate,
-                            verdict = verdict,
-                            stops = stopsInfo?.first,
-                            stopsNoun = stopsInfo?.second,
-                            pickupRaw = pickupAddress,
-                            pickupBarrio = pickupEntry?.barrio,
-                            pickupComuna = pickupEntry?.comuna,
-                            destRaw = destAddress,
-                            destBarrio = destEntry?.barrio,
-                            destComuna = destEntry?.comuna,
-                            displayedRate = displayedRate
-                        )
+                if (shownPrice != amountStr) {
+                    shownPrice = amountStr
+                    Log.i(
+                        TAG,
+                        "RESULT price=$price km=$kmSum tripKm=${trip?.tripKm} min=$minSum prox=$prox rate=$rateText($verdict) stops=${stopsInfo?.first}"
                     )
+                    Log.i(
+                        TAG,
+                        "ADDR inicio='$pickupAddress' -> ${pickupEntry?.barrio} (C${pickupEntry?.comuna}); destino='$destAddress' -> ${destEntry?.barrio} (C${destEntry?.comuna})"
+                    )
+                    // Persistir la oferta detectada para revisión offline posterior.
+                    runCatching {
+                        offerLogger.append(
+                            OfferLogEntry(
+                                ts = System.currentTimeMillis(),
+                                price = price,
+                                kmSum = kmSum ?: 0.0,
+                                tripKm = trip?.tripKm,
+                                minSum = minSum ?: 0.0,
+                                firstKm = firstKm,
+                                prox = prox,
+                                rate = rate,
+                                verdict = verdict,
+                                stops = stopsInfo?.first,
+                                stopsNoun = stopsInfo?.second,
+                                pickupRaw = pickupAddress,
+                                pickupBarrio = pickupEntry?.barrio,
+                                pickupComuna = pickupEntry?.comuna,
+                                destRaw = destAddress,
+                                destBarrio = destEntry?.barrio,
+                                destComuna = destEntry?.comuna,
+                                displayedRate = displayedRate
+                            )
+                        )
+                    }
+                    if (verdict == "BUENO") alertGood()
                 }
-                if (verdict == "BUENO") alertGood()
             }
         }
     }
@@ -1057,6 +1182,7 @@ class OverlayService : Service() {
     // Teardown
     // ------------------------------------------------------------------
     override fun onDestroy() {
+        AutoAcceptService.overlayActive = false
         stopDetection()
         stopCaptureResources()
         prevThumb?.recycle()
@@ -1078,6 +1204,7 @@ class OverlayService : Service() {
     }
 
     private fun stopCaptureResources() {
+        AutoAcceptService.overlayActive = false
         try { virtualDisplay?.release() } catch (_: Exception) {}
         virtualDisplay = null
         try { imageReader?.close() } catch (_: Exception) {}

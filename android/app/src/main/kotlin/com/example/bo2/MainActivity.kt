@@ -75,6 +75,44 @@ class MainActivity : FlutterActivity() {
                     offerLogger().clear()
                     result.success(null)
                 }
+                "openAccessibilitySettings" -> {
+                    startActivity(AutoAcceptService.openSettingsIntent())
+                    result.success(null)
+                }
+                "isAccessibilityServiceEnabled" -> {
+                    val enabled = Settings.Secure.getString(
+                        contentResolver,
+                        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+                    )?.contains(packageName) ?: false
+                    result.success(enabled)
+                }
+                "startPickTapLocation" -> {
+                    val svc = AutoAcceptService.instance
+                    if (svc == null) {
+                        result.error("SERVICE_DISABLED", "Activa la accesibilidad primero.", null)
+                    } else {
+                        svc.startPickMode()
+                        result.success(null)
+                    }
+                }
+                "stopPickTapLocation" -> {
+                    AutoAcceptService.instance?.stopPickMode()
+                    result.success(null)
+                }
+                "getManualTap" -> {
+                    val pt = AutoAcceptService.getManualTap(this)
+                    result.success(if (pt == null) null else mapOf("x" to pt.first, "y" to pt.second))
+                }
+                "hasManualTap" -> result.success(AutoAcceptService.hasManualTap(this))
+                "isUseManualTap" -> result.success(AutoAcceptService.isUseManual(this))
+                "setUseManualTap" -> {
+                    AutoAcceptService.setUseManual(this, call.argument("value") as? Boolean ?: false)
+                    result.success(null)
+                }
+                "clearManualTap" -> {
+                    AutoAcceptService.clearManualTap(this)
+                    result.success(null)
+                }
                 else -> result.notImplemented()
             }
         }
@@ -100,8 +138,7 @@ class MainActivity : FlutterActivity() {
             } else {
                 startService(serviceIntent)
             }
-            // Minimizar la app para que la captura vea la pantalla de fondo.
-            moveTaskToBack(true)
+            // La app se queda en primer plano para que el usuario pueda ver el estado.
         }
     }
 }

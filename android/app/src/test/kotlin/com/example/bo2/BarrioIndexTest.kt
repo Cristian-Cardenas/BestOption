@@ -117,6 +117,12 @@ class BarrioIndexTest {
         assertEquals("Centro geográfico", index.zonaOf("Eucarístico"))
         assertEquals("Centro geográfico", index.zonaOfComuna("19"))
         assertEquals("Sur", index.zonaOfComuna("22"))
+        // Alias: "Petecuy" (sin número) resuelve por prefijo a uno de los Petecuy (Comuna 06).
+        org.junit.Assert.assertTrue(index.resolve("Cra. la 12, Petecuy - Cali Norte")?.barrio?.startsWith("Petecuy") == true)
+        assertEquals("Norte", index.zonaOf("Petecuy"))
+        // Alias: "Alfonso López" (sin número) resuelve por prefijo a uno de los Alfonso López (Comuna 07).
+        org.junit.Assert.assertTrue(index.resolve("Calle 76 Cr. 7. S Esquina Barrio Alfonso López")?.barrio?.startsWith("Alfonso López") == true)
+        assertEquals("Oriente", index.zonaOf("Alfonso López"))
     }
 
     @Test

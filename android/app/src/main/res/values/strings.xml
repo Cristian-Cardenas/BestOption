@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_service_description">Presiona automáticamente el botón \"Seguir aceptando solicitudes\" de DiDi Conductor cuando aparece el aviso de rechazos seguidos.</string>
+</resources>

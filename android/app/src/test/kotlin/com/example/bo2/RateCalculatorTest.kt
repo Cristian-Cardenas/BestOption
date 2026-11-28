@@ -56,4 +56,19 @@ class RateCalculatorTest {
         assert(!RateCalculator.unreasonablePickup(null, 3.0))
         assert(!RateCalculator.unreasonablePickup(21.0, null))
     }
+
+    @Test
+    fun repairsDistanceWhenOcrDroppedADigit() {
+        // error precio.jpg: "11,5 km" leído como "1,5 km" en 24 min.
+        assertEquals(11.5, RateCalculator.repairDistance(1.5, 24.0), 0.001)
+        assertEquals(10.8, RateCalculator.repairDistance(0.8, 20.0), 0.001)
+    }
+
+    @Test
+    fun keepsPlausibleDistancesUntouched() {
+        assertEquals(2.2, RateCalculator.repairDistance(2.2, 6.0), 0.001)
+        assertEquals(11.5, RateCalculator.repairDistance(11.5, 24.0), 0.001)
+        // 0,5 km en 5 min: aunque lento, reponer un dígito no da una velocidad creíble.
+        assertEquals(0.5, RateCalculator.repairDistance(0.5, 5.0), 0.001)
+    }
 }
