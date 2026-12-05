@@ -1001,17 +1001,14 @@ class OverlayService : Service() {
     private fun evaluate(result: com.google.mlkit.vision.text.Text) {
         // Detectar el diálogo de DiDi "Seguir aceptando solicitudes" por OCR y tocar.
         val ocrText = result.text.lowercase()
-        val autoAcceptDialog = ocrText.contains("seguir aceptando") ||
-            (ocrText.contains("rechazado") && ocrText.contains("solicitudes")) ||
-            ocrText.contains("varias solicitudes")
+        val autoAcceptDialog = ocrText.contains("seguir aceptando solicitudes")
         if (autoAcceptDialog) {
             // Texto exacto que disparó la detección, para log y aviso en pantalla.
             val matchedLine = result.textBlocks
                 .flatMap { it.lines }
                 .map { it.text }
                 .firstOrNull { line ->
-                    val t = line.lowercase()
-                    t.contains("seguir aceptando") || t.contains("rechaz") || t.contains("varias solicitudes")
+                    line.lowercase().contains("seguir aceptando solicitudes")
                 }
             val reason = matchedLine?.take(60) ?: ocrText.take(60)
             Log.i(TAG, "diálogo auto-aceptar detectado por OCR | visto='$reason'")
@@ -1148,8 +1145,11 @@ class OverlayService : Service() {
                         "ADDR inicio='$pickupAddress' -> ${pickupEntry?.barrio} (C${pickupEntry?.comuna}); destino='$destAddress' -> ${destEntry?.barrio} (C${destEntry?.comuna})"
                     )
                     // Persistir la oferta detectada para revisión offline posterior.
-                    runCatching {
-                        offerLogger.append(
+                    val logEnabled = getSharedPreferences("bo2_config", MODE_PRIVATE)
+                        .getBoolean("offer_log_enabled", true)
+                    if (logEnabled) {
+                        runCatching {
+                            offerLogger.append(
                             OfferLogEntry(
                                 ts = System.currentTimeMillis(),
                                 price = price,
@@ -1171,6 +1171,7 @@ class OverlayService : Service() {
                                 displayedRate = displayedRate
                             )
                         )
+                        }
                     }
                     if (verdict == "BUENO") alertGood()
                 }

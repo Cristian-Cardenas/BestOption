@@ -102,6 +102,7 @@ class _OverlayHomePageState extends State<OverlayHomePage> with WidgetsBindingOb
   final _proxCtrl = TextEditingController(text: '2.0');
   bool _saved = false;
   int _offerLogCount = 0;
+  bool _offerLogEnabled = true;
   bool _accessibilityEnabled = false;
   Map<String, dynamic>? _manualTap;
   bool _useManualTap = false;
@@ -200,7 +201,36 @@ class _OverlayHomePageState extends State<OverlayHomePage> with WidgetsBindingOb
   Future<void> _refreshOfferLogCount() async {
     try {
       final n = await _channel.invokeMethod<int>('getOfferLogCount') ?? 0;
-      if (mounted) setState(() => _offerLogCount = n);
+      final enabled = await _channel.invokeMethod<bool>('getOfferLogEnabled') ?? true;
+      if (mounted) {
+        setState(() {
+          _offerLogCount = n;
+          _offerLogEnabled = enabled;
+        });
+      }
+    } on MissingPluginException {
+      // widget test
+    }
+  }
+
+  Future<void> _toggleOfferLog(bool v) async {
+    setState(() => _offerLogEnabled = v);
+    try {
+      await _channel.invokeMethod('setOfferLogEnabled', {'enabled': v});
+    } on MissingPluginException {
+      // widget test
+    }
+  }
+
+  Future<void> _clearOfferLog() async {
+    try {
+      await _channel.invokeMethod('clearOfferLog');
+      if (mounted) {
+        setState(() => _offerLogCount = 0);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Registros borrados')),
+        );
+      }
     } on MissingPluginException {
       // widget test
     }
@@ -569,10 +599,34 @@ class _OverlayHomePageState extends State<OverlayHomePage> with WidgetsBindingOb
                   _SectionCard(
                     icon: Icons.receipt_long,
                     title: 'Registros',
-                    child: OutlinedButton.icon(
-                      onPressed: _showOfferLog,
-                      icon: const Icon(Icons.list_alt),
-                      label: Text('Ofertas registradas ($_offerLogCount)'),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('Guardar registros', style: TextStyle(fontSize: 14)),
+                          subtitle: Text(
+                            _offerLogEnabled
+                                ? 'Se guardan las ofertas detectadas'
+                                : 'No se guardarán nuevas ofertas',
+                            style: const TextStyle(color: OverlayApp._muted, fontSize: 12),
+                          ),
+                          value: _offerLogEnabled,
+                          onChanged: _toggleOfferLog,
+                        ),
+                        const SizedBox(height: 8),
+                        OutlinedButton.icon(
+                          onPressed: _showOfferLog,
+                          icon: const Icon(Icons.list_alt),
+                          label: Text('Ofertas registradas ($_offerLogCount)'),
+                        ),
+                        const SizedBox(height: 8),
+                        OutlinedButton.icon(
+                          onPressed: _offerLogCount > 0 ? _clearOfferLog : null,
+                          icon: const Icon(Icons.delete_outline),
+                          label: const Text('Borrar registros guardados'),
+                        ),
+                      ],
                     ),
                   ),
                 ],
@@ -601,32 +655,36 @@ class _SectionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: OverlayApp._surface,
+    return Material(
+      color: OverlayApp._surface,
+      shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: OverlayApp._border),
+        side: const BorderSide(color: OverlayApp._border),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Icon(icon, size: 18, color: OverlayApp._accent),
-              const SizedBox(width: 8),
-              Text(
-                title,
-                style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: OverlayApp._text,
-                    ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          child,
-        ],
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(icon, size: 18, color: OverlayApp._accent),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    title,
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: OverlayApp._text,
+                        ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            child,
+          ],
+        ),
       ),
     );
   }

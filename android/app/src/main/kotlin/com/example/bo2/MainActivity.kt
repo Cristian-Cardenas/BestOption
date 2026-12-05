@@ -75,6 +75,18 @@ class MainActivity : FlutterActivity() {
                     offerLogger().clear()
                     result.success(null)
                 }
+                "getOfferLogEnabled" -> {
+                    val enabled = getSharedPreferences("bo2_config", MODE_PRIVATE)
+                        .getBoolean("offer_log_enabled", true)
+                    result.success(enabled)
+                }
+                "setOfferLogEnabled" -> {
+                    val enabled = call.argument<Boolean>("enabled") ?: true
+                    getSharedPreferences("bo2_config", MODE_PRIVATE).edit()
+                        .putBoolean("offer_log_enabled", enabled)
+                        .apply()
+                    result.success(null)
+                }
                 "openAccessibilitySettings" -> {
                     startActivity(AutoAcceptService.openSettingsIntent())
                     result.success(null)

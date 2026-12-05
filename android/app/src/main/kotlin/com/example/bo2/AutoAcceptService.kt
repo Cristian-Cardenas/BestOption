@@ -401,12 +401,6 @@ class AutoAcceptService : AccessibilityService() {
             }
         }, handler)
         Log.i(TAG, "dispatchGesture=$ok para ($x,$y)")
-        // Feedback visible para el usuario. Muestra QUÉ se vio para disparar el click.
-        handler.post {
-            val msg = if (reason.isBlank()) "Click auto en ($x,$y)"
-            else "Click auto ($x,$y) — vio: $reason"
-            android.widget.Toast.makeText(this@AutoAcceptService, msg, android.widget.Toast.LENGTH_LONG).show()
-        }
         return ok
     }
 
@@ -438,8 +432,8 @@ class AutoAcceptService : AccessibilityService() {
         var overlayActive: Boolean = false
 
         private const val TAG = "BO2AutoAccept"
-        private val TARGET_TEXTS = listOf("seguir aceptando", "seguir", "aceptando")
-        private val DIALOG_MARKER = listOf("rechazado", "rechaz", "varias solicitudes")
+        private val TARGET_TEXTS = listOf("seguir aceptando solicitudes")
+        private val DIALOG_MARKER = listOf("seguir aceptando solicitudes")
         private const val DEBOUNCE_MS = 2000L
         private const val SETTLE_MS = 200L
         private const val MAX_NODES = 400
