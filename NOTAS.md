@@ -195,8 +195,16 @@ No requiere reordenamiento ni dedup por ahora.
 - `AddressParserTest`, `BarrioIndexTest` (incluye regresión con el asset real), `DistanceParserTest`,
   `OfferLogFormatterTest`, `OfferLoggerTest`, `RateCalculatorTest`.
 
-`flutter test` tal como está en el trunk falla por una prueba desactualizada (`test/widget_test.dart` esperaba
-"BO2 Overlay" pero el AppBar se llama "Ajustes"). Pre-existente, no roto por estos cambios.
+`flutter test` pasa (`test/widget_test.dart` actualizado para verificar `'Registros'` y `'Guardar registros'`).
+
+## Cambios recientes (2026-12-05)
+
+- **Auto-aceptar exacto**: `OverlayService.kt` y `AutoAcceptService.kt` ahora solo hacen click cuando aparece exactamente `"seguir aceptando solicitudes"` (evita falsos positivos con palabras similares).
+- **Sin Toast de click**: se eliminó el `Toast` en pantalla (`"Click auto en (x,y)"`) en `AutoAcceptService.kt`.
+- **Control de registros**: se agregó el interruptor **Guardar registros** (`getOfferLogEnabled`/`setOfferLogEnabled` en `MainActivity.kt` y verificado en `OverlayService.kt`) y el botón **Borrar registros guardados** en `lib/main.dart`.
+- **UI y tests Flutter**: `_SectionCard` usa `Material` y `Expanded` en el título para evitar overflow y asegurar ink splashes de `SwitchListTile`.
+- **Zona de click manual**: la app permite fijar el punto donde tocar (`startPickMode` + `getManualTap` en `AutoAcceptService`/`MainActivity`); si hay un punto guardado se usa por defecto.
+- **Auto-click solo con sesión activa**: `AutoAcceptService.overlayActive` habilita el click solo mientras el overlay/OCR está activo; `OverlayService.onTaskRemoved` lo apaga y detiene el servicio al cerrar la app desde recientes.
 
 ## Pendiente / ideas
 

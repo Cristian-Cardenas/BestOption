@@ -62,3 +62,10 @@ S4. Los cambios deben pasar `flutter analyze` y `:app:testDebugUnitTest`.
     y config del servicio con canPerformGestures + lagRetrieveInteractiveWindows.
   - Tests: 38/38 verdes (nuevos de comuna partida y repairDistance). lutter analyze limpio.
   - Pendiente: reinstalar y reactivar el servicio en Ajustes > Accesibilidad.
+- L6 (2026-12-05):
+  - Detección exacta `"seguir aceptando solicitudes"` en `OverlayService` y `AutoAcceptService` (evita falsos positivos).
+  - Se quitó el `Toast` de feedback del click en `AutoAcceptService`.
+  - Zona de click manual configurable; se usa por defecto cuando hay un punto guardado.
+  - Auto-click limitado a la sesión de overlay (`overlayActive`) y detenido en `OverlayService.onTaskRemoved` al cerrar la app.
+  - Nuevo interruptor **Guardar registros** (`getOfferLogEnabled`/`setOfferLogEnabled`).
+  - `widget_test.dart` actualizado; `flutter test` pasa y `flutter analyze` limpio.
