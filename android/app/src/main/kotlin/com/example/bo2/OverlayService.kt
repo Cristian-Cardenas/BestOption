@@ -1116,6 +1116,56 @@ class OverlayService : Service() {
         val rate = trip?.kmSum?.let { RateCalculator.perKm(price, it) }
         val verdict = rate?.let { classify(it) }
 
+        // --- Auto-rechazo inmediato por tarifa baja (MALO) ---
+        // Dispara en el PRIMER frame válido que cumple la condición, sin esperar estabilidad.
+        if (verdict == "MALO") {
+            val prefs = getSharedPreferences("bo2_config", MODE_PRIVATE)
+            val autoRejectEnabled = prefs.getBoolean("auto_reject_enabled", false)
+            if (autoRejectEnabled) {
+                val reason = "rate=${rate?.let { "%.0f".format(it) }} < min=${normalMin().toInt()}"
+                Log.i(TAG, "AUTO-RECHAZO disparado | $reason | price=$price km=$kmSum")
+                mainHandler.post {
+                    val svc = AutoAcceptService.instance
+                    if (svc != null) {
+                        val tapped = svc.triggerRejectTap(reason)
+                        Log.i(TAG, "auto-reject triggerRejectTap=$tapped")
+                    } else {
+                        Log.w(TAG, "servicio de accesibilidad no activo para auto-rechazo")
+                    }
+                }
+                // Loguear el rechazo con veredicto específico
+                val logEnabled = prefs.getBoolean("offer_log_enabled", true)
+                if (logEnabled) {
+                    runCatching {
+                        offerLogger.append(
+                            OfferLogEntry(
+                                ts = System.currentTimeMillis(),
+                                price = price,
+                                kmSum = kmSum ?: 0.0,
+                                tripKm = trip?.tripKm,
+                                minSum = minSum ?: 0.0,
+                                firstKm = firstKm,
+                                prox = firstKm?.let { classifyProximity(it) },
+                                rate = rate,
+                                verdict = "RECHAZADO_POR_TARIFA",
+                                stops = stopsInfo?.first,
+                                stopsNoun = stopsInfo?.second,
+                                pickupRaw = trip?.pickupAddress,
+                                pickupBarrio = trip?.pickupAddress?.let { barrioIndex.resolve(it) }?.barrio,
+                                pickupComuna = trip?.pickupAddress?.let { barrioIndex.resolve(it) }?.comuna,
+                                destRaw = trip?.destAddress,
+                                destBarrio = trip?.destAddress?.let { barrioIndex.resolve(it) }?.barrio,
+                                destComuna = trip?.destAddress?.let { barrioIndex.resolve(it) }?.comuna,
+                                displayedRate = displayedRate
+                            )
+                        )
+                    }
+                }
+                // No mostrar overlay ni esperar estabilidad: la oferta ya fue rechazada.
+                return
+            }
+        }
+
         if (pendingFrames >= SHOW_AFTER_FRAMES) {
             val pickupAddress = trip?.pickupAddress
             val destAddress = trip?.destAddress

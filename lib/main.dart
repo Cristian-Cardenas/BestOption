@@ -106,6 +106,10 @@ class _OverlayHomePageState extends State<OverlayHomePage> with WidgetsBindingOb
   bool _accessibilityEnabled = false;
   Map<String, dynamic>? _manualTap;
   bool _useManualTap = false;
+  // Auto-rechazo
+  bool _autoRejectEnabled = false;
+  Map<String, dynamic>? _rejectManualTap;
+  bool _useRejectManualTap = false;
 
   @override
   void initState() {
@@ -116,6 +120,8 @@ class _OverlayHomePageState extends State<OverlayHomePage> with WidgetsBindingOb
     _refreshOfferLogCount();
     _refreshAccessibilityState();
     _refreshManualTap();
+    _refreshAutoRejectState();
+    _refreshRejectManualTap();
   }
 
   @override
@@ -133,6 +139,8 @@ class _OverlayHomePageState extends State<OverlayHomePage> with WidgetsBindingOb
       _refreshState();
       _refreshAccessibilityState();
       _refreshManualTap();
+      _refreshAutoRejectState();
+      _refreshRejectManualTap();
     }
   }
 
@@ -308,6 +316,80 @@ class _OverlayHomePageState extends State<OverlayHomePage> with WidgetsBindingOb
     }
   }
 
+  // --- Auto-rechazo ---
+  Future<void> _refreshAutoRejectState() async {
+    try {
+      final enabled = await _channel.invokeMethod<bool>('isAutoRejectEnabled') ?? false;
+      if (mounted) setState(() => _autoRejectEnabled = enabled);
+    } on MissingPluginException {
+      // widget test
+    }
+  }
+
+  Future<void> _toggleAutoReject(bool v) async {
+    try {
+      await _channel.invokeMethod('setAutoRejectEnabled', {'value': v});
+      if (mounted) setState(() => _autoRejectEnabled = v);
+    } on MissingPluginException {
+      // widget test
+    }
+  }
+
+  Future<void> _refreshRejectManualTap() async {
+    try {
+      final pt = await _channel.invokeMethod<Map?>('getRejectManualTap');
+      final use = await _channel.invokeMethod<bool>('isUseRejectManualTap') ?? false;
+      if (mounted) {
+        setState(() {
+          _rejectManualTap = pt == null ? null : Map<String, dynamic>.from(pt);
+          _useRejectManualTap = use || (pt != null);
+        });
+      }
+    } on MissingPluginException {
+      // widget test
+    }
+  }
+
+  Future<void> _startPickRejectTapLocation() async {
+    try {
+      await _channel.invokeMethod('startPickRejectTapLocation');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Toca en pantalla donde está el botón RECHAZAR / No gracias. La zona se guardará automáticamente.'),
+        ));
+      }
+    } on PlatformException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message ?? 'Error')));
+      }
+    } on MissingPluginException {
+      // widget test
+    }
+  }
+
+  Future<void> _clearRejectManualTap() async {
+    try {
+      await _channel.invokeMethod('clearRejectManualTap');
+      if (mounted) {
+        setState(() {
+          _rejectManualTap = null;
+          _useRejectManualTap = false;
+        });
+      }
+    } on MissingPluginException {
+      // widget test
+    }
+  }
+
+  Future<void> _toggleUseRejectManualTap(bool v) async {
+    try {
+      await _channel.invokeMethod('setUseRejectManualTap', {'value': v});
+      if (mounted) setState(() => _useRejectManualTap = v);
+    } on MissingPluginException {
+      // widget test
+    }
+  }
+
   Future<void> _showOfferLog() async {
     String log = '';
     try {
@@ -371,267 +453,412 @@ class _OverlayHomePageState extends State<OverlayHomePage> with WidgetsBindingOb
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(
-          title: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text('BestOption'),
-              Text(
-                _running ? 'Overlay activo' : 'Overlay detenido',
-                style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: _running ? OverlayApp._accent : OverlayApp._muted,
-                      fontWeight: FontWeight.w500,
-                    ),
-              ),
-            ],
-          ),
-        ),
-        body: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 460),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  // ---- Estado del servicio ----
-                  _SectionCard(
-                    icon: Icons.layers_outlined,
-                    title: 'Servicio overlay',
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Row(
-                          children: [
-                            _StatusDot(active: _permissionGranted),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                _permissionGranted
-                                    ? 'Permiso de superposición concedido'
-                                    : 'Falta permiso de superposición',
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w500,
-                                  color: _permissionGranted ? OverlayApp._accent : Theme.of(context).colorScheme.error,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 14),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: FilledButton.icon(
-                                onPressed: _start,
-                                icon: Icon(_permissionGranted ? Icons.play_arrow : Icons.lock_open),
-                                label: Text(_permissionGranted ? 'Iniciar' : 'Conceder permiso'),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: OutlinedButton.icon(
-                                onPressed: _running ? _stop : null,
-                                icon: const Icon(Icons.stop),
-                                label: const Text('Detener'),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-
-                  // ---- Umbrales ----
-                  _SectionCard(
-                    icon: Icons.tune,
-                    title: 'Umbrales de tarifa',
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Text(
-                          'COP/km: menor que el mínimo = MALO · entre = REGULAR · mayor que el máximo = BUENO.',
-                          style: Theme.of(context).textTheme.bodySmall?.copyWith(color: OverlayApp._muted, height: 1.4),
-                        ),
-                        const SizedBox(height: 14),
-                        _field(_minCtrl, 'Mínimo normal (COP/km)', Icons.trending_down),
-                        const SizedBox(height: 10),
-                        _field(_maxCtrl, 'Máximo normal (COP/km)', Icons.trending_up),
-                        const SizedBox(height: 14),
-                        Text('Distancia (primer km)', style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
-                        const SizedBox(height: 4),
-                        Text(
-                          'Menor que el límite = Cerca · mayor que el límite = Lejos.',
-                          style: Theme.of(context).textTheme.bodySmall?.copyWith(color: OverlayApp._muted, height: 1.4),
-                        ),
-                        const SizedBox(height: 10),
-                        _field(_proxCtrl, 'Límite Cerca/Lejos (km)', Icons.straighten),
-                        const SizedBox(height: 16),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: OutlinedButton.icon(
-                                onPressed: _resetConfig,
-                                icon: const Icon(Icons.restore),
-                                label: const Text('Restaurar'),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: FilledButton.icon(
-                                onPressed: _saveConfig,
-                                icon: Icon(_saved ? Icons.check : Icons.save_outlined),
-                                label: Text(_saved ? 'Guardado' : 'Guardar'),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-
-                  // ---- Accesibilidad (auto-click) ----
-                  _SectionCard(
-                    icon: Icons.touch_app,
-                    title: 'Auto-click "Seguir aceptando"',
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Row(
-                          children: [
-                            _StatusDot(active: _accessibilityEnabled),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                _accessibilityEnabled
-                                    ? 'Accesibilidad activada'
-                                    : 'Accesibilidad desactivada',
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w500,
-                                  color: _accessibilityEnabled ? OverlayApp._accent : Theme.of(context).colorScheme.error,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        OutlinedButton.icon(
-                          onPressed: _accessibilityEnabled ? null : _openAccessibilitySettings,
-                          icon: const Icon(Icons.settings_accessibility),
-                          label: Text(_accessibilityEnabled ? 'Activado' : 'Abrir ajustes'),
-                        ),
-                        if (!_accessibilityEnabled) ...[
-                          const SizedBox(height: 8),
-                          Text(
-                            'Actívalo en Ajustes > Accesibilidad > Aplicaciones instaladas > BestOption. '
-                            'Se desactiva tras cada reinstalación.',
-                            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: OverlayApp._muted, height: 1.4),
+  Widget build(BuildContext context) => DefaultTabController(
+        length: 5,
+        child: Scaffold(
+          appBar: AppBar(
+            title: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                const Text('BestOption'),
+                const SizedBox(height: 2),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // Overlay status
+                    _StatusDot(active: _running, size: 8),
+                    const SizedBox(width: 6),
+                    Text(
+                      _running ? 'Overlay activo' : 'Overlay detenido',
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                            color: _running ? OverlayApp._accent : Theme.of(context).colorScheme.error,
+                            fontWeight: FontWeight.w500,
                           ),
-                        ],
-                      ],
                     ),
-                  ),
-                  const SizedBox(height: 16),
-
-                  // ---- Zona de click manual ----
-                  _SectionCard(
-                    icon: Icons.my_location,
-                    title: 'Zona de click manual',
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Text(
-                          'Si el auto-click no detecta el botón, elige tú mismo el punto de la pantalla donde tocar cuando aparezca el diálogo.',
-                          style: Theme.of(context).textTheme.bodySmall?.copyWith(color: OverlayApp._muted, height: 1.4),
-                        ),
-                        const SizedBox(height: 12),
-                        if (_manualTap != null) ...[
+                    const SizedBox(width: 16),
+                    // Accessibility status
+                    _StatusDot(active: _accessibilityEnabled, size: 8),
+                    const SizedBox(width: 6),
+                    Text(
+                      _accessibilityEnabled ? 'Accesibilidad ON' : 'Accesibilidad OFF',
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                            color: _accessibilityEnabled ? OverlayApp._accent : Theme.of(context).colorScheme.error,
+                            fontWeight: FontWeight.w500,
+                          ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            bottom: TabBar(
+              isScrollable: true,
+              tabAlignment: TabAlignment.start,
+              labelPadding: const EdgeInsets.symmetric(horizontal: 12),
+              tabs: const [
+                Tab(icon: Icon(Icons.control_point, size: 18), text: 'Control'),
+                Tab(icon: Icon(Icons.tune, size: 18), text: 'Tarifas'),
+                Tab(icon: Icon(Icons.touch_app, size: 18), text: 'Auto-click'),
+                Tab(icon: Icon(Icons.block, size: 18), text: 'Auto-rechazo'),
+                Tab(icon: Icon(Icons.receipt_long, size: 18), text: 'Registros'),
+              ],
+            ),
+          ),
+          body: TabBarView(
+            children: [
+              // ---- PESTAÑA 1: CONTROL ----
+              _TabBody(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _SectionCard(
+                      icon: Icons.layers_outlined,
+                      title: 'Servicio overlay',
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
                           Row(
                             children: [
-                              _StatusDot(active: _useManualTap),
+                              _StatusDot(active: _permissionGranted),
                               const SizedBox(width: 10),
                               Expanded(
                                 child: Text(
-                                  'Punto guardado: X=${_manualTap!['x']}, Y=${_manualTap!['y']}',
-                                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+                                  _permissionGranted
+                                      ? 'Permiso de superposición concedido'
+                                      : 'Falta permiso de superposición',
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w500,
+                                    color: _permissionGranted ? OverlayApp._accent : Theme.of(context).colorScheme.error,
+                                  ),
                                 ),
                               ),
                             ],
                           ),
-                          const SizedBox(height: 10),
+                          const SizedBox(height: 14),
                           Row(
                             children: [
                               Expanded(
-                                child: OutlinedButton.icon(
-                                  onPressed: () => _toggleUseManualTap(!_useManualTap),
-                                  icon: Icon(_useManualTap ? Icons.check_box : Icons.check_box_outline_blank),
-                                  label: Text(_useManualTap ? 'Zona activa' : 'Usar zona'),
+                                child: FilledButton.icon(
+                                  onPressed: _start,
+                                  icon: Icon(_permissionGranted ? Icons.play_arrow : Icons.lock_open),
+                                  label: Text(_permissionGranted ? 'Iniciar' : 'Conceder permiso'),
                                 ),
                               ),
                               const SizedBox(width: 10),
                               Expanded(
                                 child: OutlinedButton.icon(
-                                  onPressed: _clearManualTap,
-                                  icon: const Icon(Icons.delete_outline),
-                                  label: const Text('Borrar'),
+                                  onPressed: _running ? _stop : null,
+                                  icon: const Icon(Icons.stop),
+                                  label: const Text('Detener'),
                                 ),
                               ),
                             ],
                           ),
-                          const SizedBox(height: 10),
                         ],
-                        FilledButton.icon(
-                          onPressed: _startPickTapLocation,
-                          icon: const Icon(Icons.ads_click),
-                          label: Text(_manualTap == null ? 'Elegir punto de click' : 'Volver a elegir'),
-                        ),
-                      ],
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 16),
-
-                  // ---- Registros ----
-                  _SectionCard(
-                    icon: Icons.receipt_long,
-                    title: 'Registros',
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        SwitchListTile(
-                          contentPadding: EdgeInsets.zero,
-                          title: const Text('Guardar registros', style: TextStyle(fontSize: 14)),
-                          subtitle: Text(
-                            _offerLogEnabled
-                                ? 'Se guardan las ofertas detectadas'
-                                : 'No se guardarán nuevas ofertas',
-                            style: const TextStyle(color: OverlayApp._muted, fontSize: 12),
-                          ),
-                          value: _offerLogEnabled,
-                          onChanged: _toggleOfferLog,
-                        ),
-                        const SizedBox(height: 8),
-                        OutlinedButton.icon(
-                          onPressed: _showOfferLog,
-                          icon: const Icon(Icons.list_alt),
-                          label: Text('Ofertas registradas ($_offerLogCount)'),
-                        ),
-                        const SizedBox(height: 8),
-                        OutlinedButton.icon(
-                          onPressed: _offerLogCount > 0 ? _clearOfferLog : null,
-                          icon: const Icon(Icons.delete_outline),
-                          label: const Text('Borrar registros guardados'),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
+
+              // ---- PESTAÑA 2: TARIFAS ----
+              _TabBody(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _SectionCard(
+                      icon: Icons.tune,
+                      title: 'Umbrales de tarifa',
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            'COP/km: menor que el mínimo = MALO · entre = REGULAR · mayor que el máximo = BUENO.',
+                            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: OverlayApp._muted, height: 1.4),
+                          ),
+                          const SizedBox(height: 14),
+                          _field(_minCtrl, 'Mínimo normal (COP/km)', Icons.trending_down),
+                          const SizedBox(height: 10),
+                          _field(_maxCtrl, 'Máximo normal (COP/km)', Icons.trending_up),
+                          const SizedBox(height: 14),
+                          Text('Distancia (primer km)', style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Menor que el límite = Cerca · mayor que el límite = Lejos.',
+                            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: OverlayApp._muted, height: 1.4),
+                          ),
+                          const SizedBox(height: 10),
+                          _field(_proxCtrl, 'Límite Cerca/Lejos (km)', Icons.straighten),
+                          const SizedBox(height: 16),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  onPressed: _resetConfig,
+                                  icon: const Icon(Icons.restore),
+                                  label: const Text('Restaurar'),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: FilledButton.icon(
+                                  onPressed: _saveConfig,
+                                  icon: Icon(_saved ? Icons.check : Icons.save_outlined),
+                                  label: Text(_saved ? 'Guardado' : 'Guardar'),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              // ---- PESTAÑA 3: AUTO-CLICK ----
+              _TabBody(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _SectionCard(
+                      icon: Icons.touch_app,
+                      title: 'Auto-click "Seguir aceptando"',
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              _StatusDot(active: _accessibilityEnabled),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  _accessibilityEnabled
+                                      ? 'Accesibilidad activada'
+                                      : 'Accesibilidad desactivada',
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w500,
+                                    color: _accessibilityEnabled ? OverlayApp._accent : Theme.of(context).colorScheme.error,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          OutlinedButton.icon(
+                            onPressed: _accessibilityEnabled ? null : _openAccessibilitySettings,
+                            icon: const Icon(Icons.settings_accessibility),
+                            label: Text(_accessibilityEnabled ? 'Activado' : 'Abrir ajustes'),
+                          ),
+                          if (!_accessibilityEnabled) ...[
+                            const SizedBox(height: 8),
+                            Text(
+                              'Actívalo en Ajustes > Accesibilidad > Aplicaciones instaladas > BestOption. '
+                              'Se desactiva tras cada reinstalación.',
+                              style: Theme.of(context).textTheme.bodySmall?.copyWith(color: OverlayApp._muted, height: 1.4),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    _SectionCard(
+                      icon: Icons.my_location,
+                      title: 'Zona de click manual (Aceptar)',
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            'Si el auto-click no detecta el botón, elige tú mismo el punto de la pantalla donde tocar cuando aparezca el diálogo.',
+                            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: OverlayApp._muted, height: 1.4),
+                          ),
+                          const SizedBox(height: 12),
+                          if (_manualTap != null) ...[
+                            Row(
+                              children: [
+                                _StatusDot(active: _useManualTap),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    'Punto guardado: X=${_manualTap!['x']}, Y=${_manualTap!['y']}',
+                                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: OutlinedButton.icon(
+                                    onPressed: () => _toggleUseManualTap(!_useManualTap),
+                                    icon: Icon(_useManualTap ? Icons.check_box : Icons.check_box_outline_blank),
+                                    label: Text(_useManualTap ? 'Zona activa' : 'Usar zona'),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: OutlinedButton.icon(
+                                    onPressed: _clearManualTap,
+                                    icon: const Icon(Icons.delete_outline),
+                                    label: const Text('Borrar'),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                          ],
+                          FilledButton.icon(
+                            onPressed: _startPickTapLocation,
+                            icon: const Icon(Icons.ads_click),
+                            label: Text(_manualTap == null ? 'Elegir punto de click' : 'Volver a elegir'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              // ---- PESTAÑA 4: AUTO-RECHAZO ----
+              _TabBody(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _SectionCard(
+                      icon: Icons.block,
+                      title: 'Auto-rechazar ofertas MALAS',
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            'Rechaza automáticamente ofertas con COP/km menor al mínimo configurado (usa el valor de "Mínimo normal" en la pestaña Tarifas). '
+                            'Se dispara en el primer frame válido sin esperar estabilidad.',
+                            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: OverlayApp._muted, height: 1.4),
+                          ),
+                          const SizedBox(height: 12),
+                          SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text('Activar auto-rechazo', style: TextStyle(fontSize: 14)),
+                            subtitle: Text(
+                              _autoRejectEnabled
+                                  ? 'Activo: rechazará ofertas con tarifa MALA'
+                                  : 'Inactivo: solo avisará (veredicto MALO en overlay)',
+                              style: const TextStyle(color: OverlayApp._muted, fontSize: 12),
+                            ),
+                            value: _autoRejectEnabled,
+                            onChanged: _toggleAutoReject,
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    _SectionCard(
+                      icon: Icons.cancel_outlined,
+                      title: 'Zona de click manual (Rechazar)',
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            'Elige el punto de la pantalla donde está el botón "Rechazar" / "No gracias" para que el auto-rechazo pueda tocarlo.',
+                            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: OverlayApp._muted, height: 1.4),
+                          ),
+                          const SizedBox(height: 12),
+                          if (_rejectManualTap != null) ...[
+                            Row(
+                              children: [
+                                _StatusDot(active: _useRejectManualTap),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    'Punto guardado: X=${_rejectManualTap!['x']}, Y=${_rejectManualTap!['y']}',
+                                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: OutlinedButton.icon(
+                                    onPressed: () => _toggleUseRejectManualTap(!_useRejectManualTap),
+                                    icon: Icon(_useRejectManualTap ? Icons.check_box : Icons.check_box_outline_blank),
+                                    label: Text(_useRejectManualTap ? 'Zona activa' : 'Usar zona'),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: OutlinedButton.icon(
+                                    onPressed: _clearRejectManualTap,
+                                    icon: const Icon(Icons.delete_outline),
+                                    label: const Text('Borrar'),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                          ],
+                          FilledButton.icon(
+                            onPressed: _startPickRejectTapLocation,
+                            icon: const Icon(Icons.block),
+                            label: Text(_rejectManualTap == null ? 'Elegir punto de RECHAZO' : 'Volver a elegir'),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: Theme.of(context).colorScheme.error,
+                              foregroundColor: Colors.white,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              // ---- PESTAÑA 5: REGISTROS ----
+              _TabBody(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _SectionCard(
+                      icon: Icons.receipt_long,
+                      title: 'Registros de ofertas',
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text('Guardar registros', style: TextStyle(fontSize: 14)),
+                            subtitle: Text(
+                              _offerLogEnabled
+                                  ? 'Se guardan las ofertas detectadas'
+                                  : 'No se guardarán nuevas ofertas',
+                              style: const TextStyle(color: OverlayApp._muted, fontSize: 12),
+                            ),
+                            value: _offerLogEnabled,
+                            onChanged: _toggleOfferLog,
+                          ),
+                          const SizedBox(height: 8),
+                          OutlinedButton.icon(
+                            onPressed: _showOfferLog,
+                            icon: const Icon(Icons.list_alt),
+                            label: Text('Ofertas registradas ($_offerLogCount)'),
+                          ),
+                          const SizedBox(height: 8),
+                          OutlinedButton.icon(
+                            onPressed: _offerLogCount > 0 ? _clearOfferLog : null,
+                            icon: const Icon(Icons.delete_outline),
+                            label: const Text('Borrar registros guardados'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
         ),
       );
@@ -644,6 +871,25 @@ class _OverlayHomePageState extends State<OverlayHomePage> with WidgetsBindingOb
           prefixIcon: icon == null ? null : Icon(icon, size: 18, color: OverlayApp._muted),
         ),
       );
+}
+
+// ---- Widget contenedor de pestaña con scroll ----
+class _TabBody extends StatelessWidget {
+  const _TabBody({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 460),
+          child: child,
+        ),
+      ),
+    );
+  }
 }
 
 // ---- Widgets auxiliares ----
@@ -691,15 +937,16 @@ class _SectionCard extends StatelessWidget {
 }
 
 class _StatusDot extends StatelessWidget {
-  const _StatusDot({required this.active});
+  const _StatusDot({required this.active, this.size = 10});
   final bool active;
+  final double size;
 
   @override
   Widget build(BuildContext context) {
     final color = active ? OverlayApp._accent : const Color(0xFFFF6B5E);
     return Container(
-      width: 10,
-      height: 10,
+      width: size,
+      height: size,
       decoration: BoxDecoration(
         color: color,
         shape: BoxShape.circle,

@@ -125,6 +125,36 @@ class MainActivity : FlutterActivity() {
                     AutoAcceptService.clearManualTap(this)
                     result.success(null)
                 }
+                // --- Reject tap zone ---
+                "startPickRejectTapLocation" -> {
+                    val svc = AutoAcceptService.instance
+                    if (svc == null) {
+                        result.error("SERVICE_DISABLED", "Activa la accesibilidad primero.", null)
+                    } else {
+                        svc.startRejectPickMode()
+                        result.success(null)
+                    }
+                }
+                "getRejectManualTap" -> {
+                    val pt = AutoAcceptService.getRejectManualTap(this)
+                    result.success(if (pt == null) null else mapOf("x" to pt.first, "y" to pt.second))
+                }
+                "hasRejectManualTap" -> result.success(AutoAcceptService.hasRejectManualTap(this))
+                "isUseRejectManualTap" -> result.success(AutoAcceptService.isUseRejectManual(this))
+                "setUseRejectManualTap" -> {
+                    AutoAcceptService.setUseRejectManual(this, call.argument("value") as? Boolean ?: false)
+                    result.success(null)
+                }
+                "clearRejectManualTap" -> {
+                    AutoAcceptService.clearRejectManualTap(this)
+                    result.success(null)
+                }
+                // --- Auto-reject toggle ---
+                "isAutoRejectEnabled" -> result.success(AutoAcceptService.isAutoRejectEnabled(this))
+                "setAutoRejectEnabled" -> {
+                    AutoAcceptService.setAutoRejectEnabled(this, call.argument("value") as? Boolean ?: false)
+                    result.success(null)
+                }
                 else -> result.notImplemented()
             }
         }
