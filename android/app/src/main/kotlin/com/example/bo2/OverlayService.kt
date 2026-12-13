@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -24,6 +25,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.text.TextUtils
 import android.util.Log
@@ -36,6 +38,7 @@ import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import java.io.File
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.max
@@ -53,11 +56,11 @@ class OverlayService : Service() {
         private const val PIXEL_DIFF_THRESHOLD = 20  // delta de luminancia por canal (0..255)
         private const val FORCE_OCR_EVERY = 4        // aunque no cambie, reparar OCR cada N ticks
         private const val SHOW_AFTER_FRAMES = 1      // frames seguidos para confirmar el valor
+        // Auto-rechazo por OCR: ventana "armada" tras detectar una oferta MALA para
+        // tocar el botón "Rechazo permitido"/X aunque aparezca en un frame posterior.
+        private const val REJECT_ARM_MS = 6000L
+        private const val REJECT_OCR_DEBOUNCE_MS = 1200L
         private const val HIDE_AFTER_FRAMES = 1      // evaluaciones sin precio para ocultar el overlay
-        private const val MASK_LEFT = 0.0f            // cubrir TODO el ancho del overlay (para no leerse a sí mismo)
-        private const val MASK_RIGHT = 1.0f
-        private const val MASK_TOP = 0.06f
-        private const val MASK_BOTTOM = 0.30f
         private val AMOUNT_REGEX = Regex("""[0-9lIOo]{1,3}(?:[.,][0-9lIOo]{3})+(?:[.,][0-9lIOo]{1,2})?""")
         private val DISPLAYED_RATE_REGEX = Regex("""(?i)(?:COP|C0P|CO0)\s*([0-9lIOo][0-9lIOo.,]*)\s*/\s*k\s*[mn]""")
         private val MIN_VALUE_REGEX = Regex("""(?i)([0-9loIO]{1,3})\s*min""")
@@ -79,6 +82,10 @@ class OverlayService : Service() {
         private const val MAX_TRIP_MIN = 240.0
         private const val MIN_RATE_PER_KM = 300.0
         private const val MAX_RATE_PER_KM = 20000.0
+
+        // Diagnóstico: avisar si la detección se cuelga o si evaluate tarda demasiado.
+        private const val STALL_WARN_MS = 8000L
+        private const val SLOW_EVALUATE_WARN_MS = 500L
     }
 
     private lateinit var windowManager: WindowManager
@@ -86,7 +93,9 @@ class OverlayService : Service() {
     private var overlayParams: WindowManager.LayoutParams? = null
     private var overlayBgView: android.view.View? = null
     private var overlayBgParams: WindowManager.LayoutParams? = null
-    private var overlayVisible = false
+    @Volatile private var overlayVisible = false
+    // Rect (coords de pantalla) de la tarjeta visible, para enmascararla del OCR.
+    @Volatile private var overlayScreenRect: Rect? = null
     private var proxValue: TextView? = null
     private var proxBox: LinearLayout? = null
     private var rateValue: TextView? = null
@@ -121,12 +130,30 @@ class OverlayService : Service() {
     private var lastLog = 0L
     private var prevThumb: Bitmap? = null
     private var tick = 0
+    private var lastTickAt = 0L
+    // Escala entre el bitmap escalado para OCR y la pantalla real (para tocar por OCR).
+    @Volatile private var ocrScale = 1f
+    // Dimensiones del bitmap de OCR y de la pantalla real, para mapear cajas -> coords de toque.
+    @Volatile private var detectW = 0
+    @Volatile private var detectH = 0
+    @Volatile private var screenW = 0
+    @Volatile private var screenH = 0
+    // Ventana armada para auto-rechazo por OCR tras detectar oferta MALA.
+    @Volatile private var rejectArmedUntil = 0L
+    private var lastRejectOcrTapAt = 0L
+    private var lastRejectOcrLogAt = 0L
     private val offerLogger by lazy { OfferLogger(File(filesDir, "offers_log.jsonl")) }
+    // Escritura de registros de ofertas fuera del hilo principal (evita ANR).
+    private val logExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "bo2-offerlog").apply { isDaemon = true }
+    }
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
     override fun onCreate() {
         super.onCreate()
+        DebugLog.install(this)
+        DebugLog.i(TAG, "OverlayService.onCreate")
         AutoAcceptService.overlayActive = false
         createNotificationChannel()
         val notification = Notification.Builder(this, channelId)
@@ -172,7 +199,10 @@ class OverlayService : Service() {
         val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, -1) ?: -1
         val resultData = intent?.getParcelableExtra<Intent>(EXTRA_RESULT_DATA)
         if (resultCode == android.app.Activity.RESULT_OK && resultData != null) {
+            DebugLog.i(TAG, "onStartCommand: iniciando captura (resultCode=$resultCode)")
             startCapture(resultCode, resultData)
+        } else {
+            DebugLog.w(TAG, "onStartCommand sin captura válida (resultCode=$resultCode data=${resultData != null})")
         }
         return START_STICKY
     }
@@ -182,6 +212,7 @@ class OverlayService : Service() {
     /** Si el usuario cierra la app desde recientes, se detiene el overlay y el auto-click. */
     override fun onTaskRemoved(rootIntent: Intent?) {
         AutoAcceptService.overlayActive = false
+        DebugLog.i(TAG, "app removida de recientes: se detiene overlay/auto-click")
         Log.i(TAG, "app removida de recientes: se detiene overlay/auto-click")
         stopSelf()
         super.onTaskRemoved(rootIntent)
@@ -391,6 +422,8 @@ class OverlayService : Service() {
         overlayBgParams = bgParams
 
         root.addOnLayoutChangeListener { _, _, _, _, bottom, _, _, _, oldBottom ->
+            // Cachear posición/tamaño real de la tarjeta para enmascararla del OCR.
+            cacheOverlayRect()
             if (bottom > 0 && bottom != oldBottom) {
                 val bp = overlayBgParams ?: return@addOnLayoutChangeListener
                 if (bp.height != bottom) {
@@ -422,6 +455,8 @@ class OverlayService : Service() {
                 }
                 windowManager.addView(view, params)
                 overlayVisible = true
+                // Cachear la posición real para enmascarar solo la tarjeta en el OCR.
+                view.post { cacheOverlayRect() }
             } catch (_: Exception) {
                 if (bg != null) runCatching { windowManager.removeView(bg) }
             }
@@ -432,7 +467,17 @@ class OverlayService : Service() {
             }
             if (bg != null) runCatching { windowManager.removeView(bg) }
             overlayVisible = false
+            overlayScreenRect = null
         }
+    }
+
+    /** Actualiza el rect en pantalla de la tarjeta del overlay (debe llamarse en hilo UI). */
+    private fun cacheOverlayRect() {
+        val v = overlayView ?: return
+        if (!v.isAttachedToWindow || v.width <= 0 || v.height <= 0) return
+        val loc = IntArray(2)
+        v.getLocationOnScreen(loc)
+        overlayScreenRect = Rect(loc[0], loc[1], loc[0] + v.width, loc[1] + v.height)
     }
 
     // ------------------------------------------------------------------
@@ -441,17 +486,25 @@ class OverlayService : Service() {
     private fun startCapture(resultCode: Int, resultData: Intent) {
         val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         mediaProjection = mpm.getMediaProjection(resultCode, resultData)
-        val projection = mediaProjection ?: return
+        val projection = mediaProjection ?: run {
+            DebugLog.e(TAG, "getMediaProjection devolvió null (no se capturará pantalla)")
+            return
+        }
         AutoAcceptService.overlayActive = true
         projection.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() {
+                DebugLog.w(TAG, "MediaProjection.onStop: el sistema detuvo la captura -> se reinician recursos")
                 stopCaptureResources()
             }
         }, mainHandler)
 
         val metrics = resources.displayMetrics
-        val width = metrics.widthPixels
-        val height = metrics.heightPixels
+        // Usar el tamaño REAL de la pantalla (incluye barras del sistema) para que el
+        // bitmap capturado coincida con el espacio de coordenadas de dispatchGesture.
+        val (width, height) = realDisplaySize()
+        screenW = width
+        screenH = height
+        DebugLog.i(TAG, "captura: pantalla real=${width}x$height displayMetrics=${metrics.widthPixels}x${metrics.heightPixels} densityDpi=${metrics.densityDpi}")
 
         imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
         virtualDisplay = projection.createVirtualDisplay(
@@ -474,49 +527,183 @@ class OverlayService : Service() {
         detectionHandler?.postDelayed({ doDetectionTick() }, FRAME_INTERVAL_MS)
     }
 
+    /** Tamaño real (físico) de la pantalla, en el mismo espacio que usa dispatchGesture. */
+    private fun realDisplaySize(): Pair<Int, Int> {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val b = windowManager.currentWindowMetrics.bounds
+                b.width() to b.height()
+            } else {
+                val dm = android.util.DisplayMetrics()
+                @Suppress("DEPRECATION") windowManager.defaultDisplay.getRealMetrics(dm)
+                dm.widthPixels to dm.heightPixels
+            }
+        } catch (_: Throwable) {
+            resources.displayMetrics.widthPixels to resources.displayMetrics.heightPixels
+        }
+    }
+
     private fun doDetectionTick() {
+        // Watchdog: si pasó demasiado tiempo desde el último tick, la detección se
+        // había detenido (posible cuelgue). Se registra para diagnóstico posterior.
+        val now = SystemClock.elapsedRealtime()
+        if (lastTickAt > 0 && now - lastTickAt > STALL_WARN_MS) {
+            DebugLog.w(TAG, "watchdog: ${now - lastTickAt}ms sin tick de detección (posible cuelgue)")
+        }
+        lastTickAt = now
+
         if (!processing.compareAndSet(false, true)) {
             scheduleDetection()
             return
         }
-        val full = grabBitmap()
-        if (full == null) {
-            processing.set(false)
-            scheduleDetection()
-            return
-        }
-        val detect = scaleDown(full, MAX_DETECT_WIDTH)
-        full.recycle()
-        maskOverlayRegion(detect)
 
-        // Diff-check: comparar thumbnail con el anterior; OCR solo si la pantalla cambió
-        // (o de forma periódica forzada para no depender solo del cambio).
-        val thumb = thumbnail(detect)
-        val force = (++tick % FORCE_OCR_EVERY == 0)
-        val changed = frameChanged(thumb)
-        prevThumb?.recycle()
-        prevThumb = thumb
-        Log.d(TAG, "tick=$tick changed=$changed force=$force")
+        // handedOff = true cuando el procesamiento OCR async tomará el control y
+        // será quien resetee `processing` y reprograme. Si NO se entrega (excepción
+        // síncrona o salida temprana), el finally se auto-recupera.
+        var handedOff = false
+        try {
+            val full = grabBitmap() ?: return
+            val detect = scaleDown(full, MAX_DETECT_WIDTH)
+            // Escala detect-bitmap -> pantalla, para mapear cajas del OCR a coords reales.
+            detectW = detect.width
+            detectH = detect.height
+            if (screenW == 0 || screenH == 0) { screenW = full.width; screenH = full.height }
+            ocrScale = if (detect.width > 0) full.width.toFloat() / detect.width.toFloat() else 1f
+            full.recycle()
+            maskOverlayRegion(detect)
 
-        if (!changed && !force) {
-            detect.recycle()
-            processing.set(false)
-            scheduleDetection()
-            return
-        }
+            // Diff-check: comparar thumbnail con el anterior; OCR solo si la pantalla cambió
+            // (o de forma periódica forzada para no depender solo del cambio).
+            val thumb = thumbnail(detect)
+            val force = (++tick % FORCE_OCR_EVERY == 0)
+            val changed = frameChanged(thumb)
+            prevThumb?.recycle()
+            prevThumb = thumb
+            Log.d(TAG, "tick=$tick changed=$changed force=$force")
 
-        recognizer.process(InputImage.fromBitmap(detect, 0))
-            .addOnSuccessListener { result ->
-                mainHandler.post { evaluate(result) }
+            if (!changed && !force) {
                 detect.recycle()
+                return
+            }
+
+            handedOff = true
+            recognizer.process(InputImage.fromBitmap(detect, 0))
+                .addOnSuccessListener { result ->
+                    mainHandler.post { safeEvaluate(result) }
+                    detect.recycle()
+                    processing.set(false)
+                    scheduleDetection()
+                }
+                .addOnFailureListener { e ->
+                    DebugLog.w(TAG, "OCR falló: ${e.message}")
+                    detect.recycle()
+                    processing.set(false)
+                    scheduleDetection()
+                }
+        } catch (e: Throwable) {
+            // Antes: una excepción aquí dejaba `processing=true` para siempre y la
+            // detección nunca volvía a correr ("deja de calcular"). Ahora se autorecupera.
+            DebugLog.e(TAG, "excepción en doDetectionTick (se reinicia detección)", e)
+        } finally {
+            if (!handedOff) {
                 processing.set(false)
                 scheduleDetection()
             }
-            .addOnFailureListener {
-                detect.recycle()
-                processing.set(false)
-                scheduleDetection()
+        }
+    }
+
+    /** Ejecuta evaluate con protección: un crash en evaluate no debe tumbar la app
+     *  ni romper el overlay, y se registra de forma persistente. */
+    private fun safeEvaluate(result: com.google.mlkit.vision.text.Text) {
+        val t0 = SystemClock.elapsedRealtime()
+        try {
+            evaluate(result)
+        } catch (e: Throwable) {
+            DebugLog.e(TAG, "excepción en evaluate", e)
+        } finally {
+            val dt = SystemClock.elapsedRealtime() - t0
+            if (dt > SLOW_EVALUATE_WARN_MS) {
+                DebugLog.w(TAG, "evaluate lento: ${dt}ms en hilo principal (riesgo de ANR 'app no responde')")
             }
+        }
+    }
+
+    /** Devuelve el boundingBox (coords del bitmap OCR) de la 1ª línea que encaje. */
+    private fun findOcrBox(result: Text, needles: List<String>, exact: Boolean = false): Rect? {
+        for (block in result.textBlocks) {
+            for (line in block.lines) {
+                val t = line.text.trim().lowercase()
+                val hit = if (exact) needles.any { t == it } else needles.any { t.contains(it) }
+                if (hit) return line.boundingBox
+            }
+        }
+        return null
+    }
+
+    /**
+     * Auto-rechazo por OCR: si la ventana está armada y en pantalla aparece el texto
+     * "Rechazo permitido" (o una X suelta), toca el centro de esas letras vía
+     * dispatchGesture. No usa el árbol de nodos de accesibilidad.
+     * Devuelve true si se disparó el toque.
+     */
+    private fun maybeRejectViaOcr(result: Text): Boolean {
+        val prefs = getSharedPreferences("bo2_config", MODE_PRIVATE)
+        if (!prefs.getBoolean("auto_reject_enabled", false)) return false
+        val now = SystemClock.elapsedRealtime()
+        if (now > rejectArmedUntil) return false
+        if (now - lastRejectOcrTapAt < REJECT_OCR_DEBOUNCE_MS) return false
+        val svc = AutoAcceptService.instance
+        val boxByText = findOcrBox(result, listOf("rechazo permitido"))
+        val boxByX = if (boxByText == null) findOcrBox(result, listOf("x", "×", "✕", "✖"), exact = true) else null
+        val box = boxByText ?: boxByX
+        if (box == null) {
+            // Diagnóstico detallado: volcar TODOS los bloques con coords para ver si
+            // "rechazo permitido" o la X aparecen con otro texto/posición.
+            if (now - lastRejectOcrLogAt > 1500) {
+                lastRejectOcrLogAt = now
+                val sb = StringBuilder()
+                sb.append("rechazo OCR: sin caja (svc=${svc != null}, scale=$ocrScale) ")
+                for (block in result.textBlocks) {
+                    for (line in block.lines) {
+                        val b = line.boundingBox
+                        val t = line.text.trim()
+                        if (t.isNotBlank() && b != null) {
+                            sb.append("[${b.left},${b.top},${b.right},${b.bottom}] '$t'; ")
+                        }
+                    }
+                }
+                DebugLog.w(TAG, sb.toString())
+            }
+            return false
+        }
+        if (svc == null) {
+            DebugLog.w(TAG, "rechazo OCR: caja hallada ('${box.width()}x${box.height()}') pero accesibilidad no conectada")
+            return false
+        }
+        // Mapear por fracción del bitmap de OCR a la pantalla real: inmune a que el
+        // tamaño de la captura no coincida exactamente con la pantalla física.
+        val dw = if (detectW > 0) detectW else 1
+        val dh = if (detectH > 0) detectH else 1
+        val sw = if (screenW > 0) screenW else dw
+        val sh = if (screenH > 0) screenH else dh
+        val sx = (box.exactCenterX() / dw) * sw
+        // El botón "Rechazo permitido" está en la parte SUPERIOR de la pantalla.
+        // El OCR detecta el baseline del texto (más bajo que el centro visual del botón).
+        // Usamos el TOP de la caja para Y, no el centro.
+        // OFFSET ASCENDENTE: el OCR detecta el texto ~650px más abajo de dónde está el botón visual.
+        val sy = (box.top.toFloat() / dh) * sh - 50f
+        val ok = svc.tapScreenPoint(sx, sy, "ocr rechazo")
+        if (ok) {
+            lastRejectOcrTapAt = now
+            // Desarmar para no repetir el toque sobre un botón que persiste un instante.
+            rejectArmedUntil = 0L
+            val via = if (boxByText != null) "texto" else "X"
+            DebugLog.i(TAG, "rechazo OCR: TAP (${sx.toInt()},${sy.toInt()}) via=$via caja=${box.left},${box.top},${box.right},${box.bottom} " +
+                "detect=${dw}x$dh screen=${sw}x$sh")
+        } else {
+            DebugLog.w(TAG, "rechazo OCR: tapScreenPoint=false (debounce u overlay inactivo)")
+        }
+        return ok
     }
 
     private fun thumbnail(detect: Bitmap): Bitmap {
@@ -525,16 +712,34 @@ class OverlayService : Service() {
     }
 
     private fun maskOverlayRegion(detect: Bitmap) {
-        val w = detect.width
-        val h = detect.height
-        val left = (w * MASK_LEFT).toInt()
-        val right = (w * MASK_RIGHT).toInt()
-        val top = (h * MASK_TOP).toInt()
-        val bottom = (h * MASK_BOTTOM).toInt()
-        if (right <= left || bottom <= top) return
+        // Enmascara SOLO la tarjeta real del overlay (no una franja fija de la
+        // pantalla), para no ocultar el botón "Rechazo permitido" de DiDi cuando
+        // cae en la parte superior. Sin esto, el OCR no puede leerlo.
+        if (!overlayVisible) return
+        val rect = overlayScreenRect
+        if (rect == null) {
+            // Fallback mientras no se conoce la posición real de la tarjeta.
+            val top = (detect.height * 0.06f).toInt()
+            val bottom = (detect.height * 0.30f).toInt()
+            val mw = detect.width
+            val mh = bottom - top
+            if (mw > 0 && mh > 0) {
+                val fill = IntArray(mw * mh) { 0xFFFFFFFF.toInt() }
+                detect.setPixels(fill, 0, mw, 0, top, mw, mh)
+            }
+            return
+        }
+        val inv = if (ocrScale > 0f) 1f / ocrScale else 1f
+        val left = (rect.left * inv).toInt().coerceIn(0, detect.width)
+        val top = (rect.top * inv).toInt().coerceIn(0, detect.height)
+        val right = (rect.right * inv).toInt().coerceIn(0, detect.width)
+        val bottom = (rect.bottom * inv).toInt().coerceIn(0, detect.height)
+        val mw = right - left
+        val mh = bottom - top
+        if (mw <= 0 || mh <= 0) return
         // Cubrir con blanco (el OCR ignora esta región -> no se lee a sí mismo).
-        val fill = IntArray((right - left) * (bottom - top)) { 0xFFFFFFFF.toInt() }
-        detect.setPixels(fill, 0, right - left, left, top, right - left, bottom - top)
+        val fill = IntArray(mw * mh) { 0xFFFFFFFF.toInt() }
+        detect.setPixels(fill, 0, mw, left, top, mw, mh)
     }
 
     // Extrae un monto (ej: "16,408", "10.725", "2,278.00") de la línea, o null si no es un monto.
@@ -1012,19 +1217,27 @@ class OverlayService : Service() {
                 }
             val reason = matchedLine?.take(60) ?: ocrText.take(60)
             Log.i(TAG, "diálogo auto-aceptar detectado por OCR | visto='$reason'")
+            DebugLog.i(TAG, "diálogo auto-aceptar detectado | visto='$reason'")
             mainHandler.post {
                 val svc = AutoAcceptService.instance
                 if (svc != null) {
                     val tapped = svc.triggerTap(reason)
                     Log.i(TAG, "auto-accept triggerTap=$tapped")
+                    DebugLog.i(TAG, "auto-accept triggerTap=$tapped")
                 } else {
                     Log.w(TAG, "servicio de accesibilidad no activo")
+                    DebugLog.w(TAG, "auto-accept: servicio de accesibilidad no activo")
                 }
             }
             // Ocultar el overlay de precio mientras está el diálogo.
             setOverlayVisible(false)
             return
         }
+
+        // Auto-rechazo por OCR: si estamos en la ventana armada tras una oferta MALA y
+        // aparece "Rechazo permitido" (o una X), tocar encima. Esto permite confirmar
+        // el rechazo aunque el botón aparezca en un frame posterior al primer tap.
+        if (maybeRejectViaOcr(result)) return
 
         // Buscar la linea con MAYOR altura que tenga formato de monto (precio grande).
         var bestLine: Text.Line? = null
@@ -1124,44 +1337,70 @@ class OverlayService : Service() {
             if (autoRejectEnabled) {
                 val reason = "rate=${rate?.let { "%.0f".format(it) }} < min=${normalMin().toInt()}"
                 Log.i(TAG, "AUTO-RECHAZO disparado | $reason | price=$price km=$kmSum")
-                mainHandler.post {
-                    val svc = AutoAcceptService.instance
-                    if (svc != null) {
-                        val tapped = svc.triggerRejectTap(reason)
-                        Log.i(TAG, "auto-reject triggerRejectTap=$tapped")
-                    } else {
-                        Log.w(TAG, "servicio de accesibilidad no activo para auto-rechazo")
+                DebugLog.i(TAG, "AUTO-RECHAZO disparado | $reason | price=$price km=$kmSum")
+                // Armar ventana para tocar por OCR el botón "Rechazo permitido"/X.
+                rejectArmedUntil = SystemClock.elapsedRealtime() + REJECT_ARM_MS
+                // 1) OCR: tocar sobre las letras del botón de rechazo si está en pantalla.
+                val ocrTapped = maybeRejectViaOcr(result)
+                // 2) Fallback: zonas manuales configuradas (dispatchGesture por coordenada).
+                if (!ocrTapped) {
+                    mainHandler.post {
+                        val svc = AutoAcceptService.instance
+                        if (svc != null) {
+                            val tapped = svc.triggerRejectTap(reason)
+                            Log.i(TAG, "auto-reject triggerRejectTap=$tapped")
+                            DebugLog.i(TAG, "auto-reject triggerRejectTap=$tapped")
+                        } else {
+                            Log.w(TAG, "servicio de accesibilidad no activo para auto-rechazo")
+                            DebugLog.w(TAG, "auto-reject: servicio de accesibilidad no activo")
+                        }
                     }
+                } else {
+                    DebugLog.i(TAG, "auto-reject por OCR (sobre el texto) | $reason")
                 }
-                // Loguear el rechazo con veredicto específico
+                // Loguear el rechazo con veredicto específico (escritura fuera del hilo principal)
                 val logEnabled = prefs.getBoolean("offer_log_enabled", true)
                 if (logEnabled) {
-                    runCatching {
-                        offerLogger.append(
-                            OfferLogEntry(
-                                ts = System.currentTimeMillis(),
-                                price = price,
-                                kmSum = kmSum ?: 0.0,
-                                tripKm = trip?.tripKm,
-                                minSum = minSum ?: 0.0,
-                                firstKm = firstKm,
-                                prox = firstKm?.let { classifyProximity(it) },
-                                rate = rate,
-                                verdict = "RECHAZADO_POR_TARIFA",
-                                stops = stopsInfo?.first,
-                                stopsNoun = stopsInfo?.second,
-                                pickupRaw = trip?.pickupAddress,
-                                pickupBarrio = trip?.pickupAddress?.let { barrioIndex.resolve(it) }?.barrio,
-                                pickupComuna = trip?.pickupAddress?.let { barrioIndex.resolve(it) }?.comuna,
-                                destRaw = trip?.destAddress,
-                                destBarrio = trip?.destAddress?.let { barrioIndex.resolve(it) }?.barrio,
-                                destComuna = trip?.destAddress?.let { barrioIndex.resolve(it) }?.comuna,
-                                displayedRate = displayedRate
-                            )
-                        )
-                    }
+                    val entry = OfferLogEntry(
+                        ts = System.currentTimeMillis(),
+                        price = price,
+                        kmSum = kmSum ?: 0.0,
+                        tripKm = trip?.tripKm,
+                        minSum = minSum ?: 0.0,
+                        firstKm = firstKm,
+                        prox = firstKm?.let { classifyProximity(it) },
+                        rate = rate,
+                        verdict = "RECHAZADO_POR_TARIFA",
+                        stops = stopsInfo?.first,
+                        stopsNoun = stopsInfo?.second,
+                        pickupRaw = trip?.pickupAddress,
+                        pickupBarrio = trip?.pickupAddress?.let { barrioIndex.resolve(it) }?.barrio,
+                        pickupComuna = trip?.pickupAddress?.let { barrioIndex.resolve(it) }?.comuna,
+                        destRaw = trip?.destAddress,
+                        destBarrio = trip?.destAddress?.let { barrioIndex.resolve(it) }?.barrio,
+                        destComuna = trip?.destAddress?.let { barrioIndex.resolve(it) }?.comuna,
+                        displayedRate = displayedRate
+                    )
+                    logExecutor.execute { runCatching { offerLogger.append(entry) } }
                 }
-                // No mostrar overlay ni esperar estabilidad: la oferta ya fue rechazada.
+                DebugLog.i(TAG, "auto-rechazo: price=$price km=$kmSum reason='$reason'")
+                // Opción B: mostrar el cálculo en pantalla un instante aunque ya se
+                // rechazó. El overlay se auto-oculta cuando la oferta desaparece.
+                val pickupAddress = trip?.pickupAddress
+                val destAddress = trip?.destAddress
+                if (pickupAddress != null || destAddress != null) {
+                    val pickupEntry = pickupAddress?.let { barrioIndex.resolve(it) }
+                    val destEntry = destAddress?.let { barrioIndex.resolve(it) }
+                    setOverlayVisible(true)
+                    renderAddress(inicioTitle, inicioValue, "Inicio", pickupEntry, pickupAddress, true)
+                    renderAddress(destinoTitle, destinoValue, "Destino", destEntry, destAddress, false)
+                    val prox = firstKm?.let { classifyProximity(it) }
+                    val rateText = rate?.let { "%.0f".format(it) }
+                    renderMetric(proxValue, prox, prox?.let { proximityColor(it) })
+                    renderMetric(rateValue, rateText, verdict?.let { verdictColor(it) })
+                    shownPrice = amountStr
+                }
+                // No esperar estabilidad ni volver a loguear: la oferta ya fue rechazada.
                 return
             }
         }
@@ -1194,35 +1433,37 @@ class OverlayService : Service() {
                         TAG,
                         "ADDR inicio='$pickupAddress' -> ${pickupEntry?.barrio} (C${pickupEntry?.comuna}); destino='$destAddress' -> ${destEntry?.barrio} (C${destEntry?.comuna})"
                     )
-                    // Persistir la oferta detectada para revisión offline posterior.
+                    // Persistir la oferta detectada para revisión offline posterior
+                    // (escritura fuera del hilo principal para no causar ANR).
                     val logEnabled = getSharedPreferences("bo2_config", MODE_PRIVATE)
                         .getBoolean("offer_log_enabled", true)
                     if (logEnabled) {
-                        runCatching {
-                            offerLogger.append(
-                            OfferLogEntry(
-                                ts = System.currentTimeMillis(),
-                                price = price,
-                                kmSum = kmSum ?: 0.0,
-                                tripKm = trip?.tripKm,
-                                minSum = minSum ?: 0.0,
-                                firstKm = firstKm,
-                                prox = prox,
-                                rate = rate,
-                                verdict = verdict,
-                                stops = stopsInfo?.first,
-                                stopsNoun = stopsInfo?.second,
-                                pickupRaw = pickupAddress,
-                                pickupBarrio = pickupEntry?.barrio,
-                                pickupComuna = pickupEntry?.comuna,
-                                destRaw = destAddress,
-                                destBarrio = destEntry?.barrio,
-                                destComuna = destEntry?.comuna,
-                                displayedRate = displayedRate
-                            )
+                        val entry = OfferLogEntry(
+                            ts = System.currentTimeMillis(),
+                            price = price,
+                            kmSum = kmSum ?: 0.0,
+                            tripKm = trip?.tripKm,
+                            minSum = minSum ?: 0.0,
+                            firstKm = firstKm,
+                            prox = prox,
+                            rate = rate,
+                            verdict = verdict,
+                            stops = stopsInfo?.first,
+                            stopsNoun = stopsInfo?.second,
+                            pickupRaw = pickupAddress,
+                            pickupBarrio = pickupEntry?.barrio,
+                            pickupComuna = pickupEntry?.comuna,
+                            destRaw = destAddress,
+                            destBarrio = destEntry?.barrio,
+                            destComuna = destEntry?.comuna,
+                            displayedRate = displayedRate
                         )
-                        }
+                        logExecutor.execute { runCatching { offerLogger.append(entry) } }
                     }
+                    DebugLog.i(
+                        TAG,
+                        "RESULT price=$price km=$kmSum tripKm=${trip?.tripKm} min=$minSum prox=$prox rate=$rateText($verdict) stops=${stopsInfo?.first}"
+                    )
                     if (verdict == "BUENO") alertGood()
                 }
             }
@@ -1233,6 +1474,7 @@ class OverlayService : Service() {
     // Teardown
     // ------------------------------------------------------------------
     override fun onDestroy() {
+        DebugLog.i(TAG, "OverlayService.onDestroy")
         AutoAcceptService.overlayActive = false
         stopDetection()
         stopCaptureResources()

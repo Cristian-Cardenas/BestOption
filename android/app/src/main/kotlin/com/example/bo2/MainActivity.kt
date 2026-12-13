@@ -16,6 +16,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        DebugLog.install(this)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName).setMethodCallHandler { call, result ->
             when (call.method) {
                 "isOverlayPermissionGranted" -> result.success(Settings.canDrawOverlays(this))
@@ -75,6 +76,13 @@ class MainActivity : FlutterActivity() {
                     offerLogger().clear()
                     result.success(null)
                 }
+                // --- Diagnóstico (log persistente) ---
+                "getDebugLog" -> result.success(DebugLog.read())
+                "getDebugLogCount" -> result.success(DebugLog.count())
+                "clearDebugLog" -> {
+                    DebugLog.clear()
+                    result.success(null)
+                }
                 "getOfferLogEnabled" -> {
                     val enabled = getSharedPreferences("bo2_config", MODE_PRIVATE)
                         .getBoolean("offer_log_enabled", true)
@@ -131,7 +139,7 @@ class MainActivity : FlutterActivity() {
                     if (svc == null) {
                         result.error("SERVICE_DISABLED", "Activa la accesibilidad primero.", null)
                     } else {
-                        svc.startRejectPickMode()
+                        svc.startRejectPickMode(call.argument("slot") as? Int ?: 1)
                         result.success(null)
                     }
                 }
@@ -147,6 +155,20 @@ class MainActivity : FlutterActivity() {
                 }
                 "clearRejectManualTap" -> {
                     AutoAcceptService.clearRejectManualTap(this)
+                    result.success(null)
+                }
+                // --- 2ª zona de rechazo (doble tap) ---
+                "getReject2ManualTap" -> {
+                    val pt = AutoAcceptService.getReject2ManualTap(this)
+                    result.success(if (pt == null) null else mapOf("x" to pt.first, "y" to pt.second))
+                }
+                "isUseReject2ManualTap" -> result.success(AutoAcceptService.isUseReject2Manual(this))
+                "setUseReject2ManualTap" -> {
+                    AutoAcceptService.setUseReject2Manual(this, call.argument("value") as? Boolean ?: false)
+                    result.success(null)
+                }
+                "clearReject2ManualTap" -> {
+                    AutoAcceptService.clearReject2ManualTap(this)
                     result.success(null)
                 }
                 // --- Auto-reject toggle ---

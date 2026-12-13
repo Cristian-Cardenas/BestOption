@@ -17,7 +17,6 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
-import android.view.accessibility.AccessibilityNodeInfo
 
 /**
  * Servicio de accesibilidad que detecta la pantalla de DiDi Conductor
@@ -26,209 +25,17 @@ import android.view.accessibility.AccessibilityNodeInfo
  *
  * Requiere que el usuario active "BestOption" en Ajustes > Accesibilidad.
  *
- * Estrategia: ante cualquier cambio de ventana/contenido se programa un chequeo
- * corto (para dejar que la UI se asiente), se recorre el árbol de accesibilidad
- * (ventana activa + ventanas interactivas), se ubica el nodo por texto o
- * descripción y se hace click en el ancestro clickeable. Si ningún ancestro es
- * clickeable, se toca el centro del nodo con un gesto.
+ * Estrategia: NO se usa el árbol de nodos de accesibilidad (los botones de DiDi
+ * dibujados en WebView/Flutter no exponen nodos). La detección se hace por OCR en
+ * OverlayService, que llama aquí para tocar coordenadas concretas con
+ * dispatchGesture, o zonas manuales configuradas por el usuario.
  */
 class AutoAcceptService : AccessibilityService() {
 
     private val handler = Handler(Looper.getMainLooper())
-    private val clickRunnable = Runnable { tryClick() }
     private var lastClick = 0L
-    private var lastScanLog = 0L
     private var pickOverlayView: View? = null
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        val ev = event ?: return
-        when (ev.eventType) {
-            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
-            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
-            AccessibilityEvent.TYPE_VIEW_CLICKED -> {
-                handler.removeCallbacks(clickRunnable)
-                handler.postDelayed(clickRunnable, SETTLE_MS)
-            }
-        }
-    }
-
-    private fun tryClick() {
-        val now = System.currentTimeMillis()
-        if (!overlayActive) return
-        if (now - lastClick < DEBOUNCE_MS) return
-
-        val roots = buildList {
-            rootInActiveWindow?.let { add(it) }
-            runCatching { windows }.getOrNull()?.forEach { w -> w.root?.let { add(it) } }
-        }
-        if (roots.isEmpty()) {
-            Log.w(TAG, "sin raíz accesible (activeWindow=null)")
-            return
-        }
-
-        // Diagnóstico: paquete activo y si aparecen palabras clave del diálogo.
-        val activePkg = roots.firstOrNull()?.packageName?.toString()
-        var foundAnyKeyword = false
-        for (root in roots) {
-            if (containsKeyword(root, listOf("solicitudes", "rechazado", "seguir", "recibir"))) {
-                foundAnyKeyword = true
-            }
-        }
-        Log.d(TAG, "scan pkg=$activePkg roots=${roots.size} keyword=$foundAnyKeyword")
-
-        // Solo actuar si el diálogo de DiDi está realmente en pantalla.
-        val dialogHits = roots.mapNotNull { findKeywordText(it, DIALOG_MARKER) }
-        val dialogPresent = dialogHits.isNotEmpty()
-        if (!dialogPresent) {
-            if (now - lastScanLog > 5000) {
-                lastScanLog = now
-                Log.d(TAG, "sin diálogo de DiDi (pkg=$activePkg)")
-            }
-            return
-        }
-        val a11yReason = dialogHits.first().take(60)
-
-        // Si el usuario definió una zona manual activa, tocar ahí.
-        if (isUseManual(this) && hasManualTap(this)) {
-            Log.i(TAG, "auto-click por accesibilidad | visto='$a11yReason' | pkg=$activePkg")
-            if (tapManualPointCore("a11y: \"$a11yReason\"")) {
-                lastClick = now
-                Log.i(TAG, "click en zona manual")
-                return
-            }
-        }
-
-        for (root in roots) {
-            val node = findByText(root, TARGET_TEXTS) ?: continue
-            if (clickNode(node)) {
-                lastClick = now
-                Log.i(TAG, "click en 'Seguir aceptando solicitudes' (${node.text ?: node.contentDescription})")
-                return
-            }
-        }
-        if (now - lastScanLog > 5000) {
-            lastScanLog = now
-            // Muestra qué nodos con palabras clave existen para diagnosticar.
-            val samples = mutableListOf<String>()
-            for (root in roots) {
-                collectKeywordSamples(root, samples)
-                if (samples.size >= 6) break
-            }
-            Log.d(TAG, "sin botón visible todavía (raíces=${roots.size}, keyword=$foundAnyKeyword, samples=$samples)")
-        }
-    }
-
-    private fun containsKeyword(root: AccessibilityNodeInfo, words: List<String>): Boolean {
-        val queue = ArrayDeque<AccessibilityNodeInfo>()
-        queue.add(root)
-        var visited = 0
-        while (queue.isNotEmpty() && visited < MAX_NODES) {
-            val n = queue.removeFirst()
-            visited++
-            val haystack = buildString {
-                n.text?.let { append(it).append(' ') }
-                n.contentDescription?.let { append(it).append(' ') }
-            }.lowercase()
-            if (words.any { haystack.contains(it) }) return true
-            for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
-        }
-        return false
-    }
-
-    /** Devuelve el primer texto/descr. que contiene alguna palabra clave (para log/aviso). */
-    private fun findKeywordText(root: AccessibilityNodeInfo, words: List<String>): String? {
-        val queue = ArrayDeque<AccessibilityNodeInfo>()
-        queue.add(root)
-        var visited = 0
-        while (queue.isNotEmpty() && visited < MAX_NODES) {
-            val n = queue.removeFirst()
-            visited++
-            val text = buildString {
-                n.text?.let { append(it).append(' ') }
-                n.contentDescription?.let { append(it) }
-            }.trim()
-            if (text.isNotEmpty() && words.any { text.lowercase().contains(it) }) return text
-            for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
-        }
-        return null
-    }
-
-    /** Recorre el árbol (BFS) y devuelve el mejor nodo candidato. */
-    private fun findByText(root: AccessibilityNodeInfo, needles: List<String>): AccessibilityNodeInfo? {
-        val candidates = mutableListOf<AccessibilityNodeInfo>()
-        val queue = ArrayDeque<AccessibilityNodeInfo>()
-        queue.add(root)
-        var visited = 0
-        while (queue.isNotEmpty() && visited < MAX_NODES) {
-            val node = queue.removeFirst()
-            visited++
-            val haystack = buildString {
-                node.text?.let { append(it).append(' ') }
-                node.contentDescription?.let { append(it).append(' ') }
-            }.lowercase()
-            if (needles.any { haystack.contains(it) }) {
-                candidates.add(node)
-            }
-            for (i in 0 until node.childCount) {
-                node.getChild(i)?.let { queue.add(it) }
-            }
-        }
-        if (candidates.isEmpty()) return null
-        // Priorizar los que contienen "seguir" o "aceptando".
-        val preferred = candidates.firstOrNull { n ->
-            val t = (n.text?.toString() ?: n.contentDescription?.toString() ?: "").lowercase()
-            t.contains("seguir") || t.contains("aceptando")
-        }
-        return preferred ?: candidates.first()
-    }
-
-    /** Hace click en el nodo o en su ancestro clickeable; si no, toca su centro con un gesto. */
-    private fun clickNode(node: AccessibilityNodeInfo): Boolean {
-        var current: AccessibilityNodeInfo? = node
-        var depth = 0
-        while (current != null && depth < MAX_PARENT_DEPTH) {
-            if (current.isEnabled) {
-                if (current.isClickable &&
-                    current.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                ) {
-                    showTapIndicator(current)
-                    return true
-                }
-                // Algunos botones de Compose exponen la acción aunque isClickable sea false.
-                if (current.actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK } &&
-                    current.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                ) {
-                    showTapIndicator(current)
-                    return true
-                }
-            }
-            current = current.parent
-            depth++
-        }
-        return tapCenter(node)
-    }
-
-    /** Fallback: toca el centro del nodo con un gesto real (requiere canPerformGestures). */
-    private fun tapCenter(node: AccessibilityNodeInfo): Boolean {
-        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.N) return false
-        val rect = Rect()
-        node.getBoundsInScreen(rect)
-        if (rect.width() <= 0 || rect.height() <= 0) return false
-        showTapIndicator(rect)
-        val path = Path().apply { moveTo(rect.exactCenterX(), rect.exactCenterY()) }
-        val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0L, 80L))
-            .build()
-        return dispatchGesture(gesture, null, null)
-    }
-
-    /** Muestra un círculo naranja breve en pantalla para que se vea dónde se tocó. */
-    private fun showTapIndicator(node: AccessibilityNodeInfo) {
-        val rect = Rect()
-        node.getBoundsInScreen(rect)
-        if (rect.width() <= 0 || rect.height() <= 0) return
-        showTapIndicator(rect)
-    }
 
     private fun showTapIndicator(rect: Rect) {
         if (!Settings.canDrawOverlays(this)) return
@@ -263,25 +70,6 @@ class AutoAcceptService : AccessibilityService() {
         } catch (_: Exception) { }
     }
 
-    private fun collectKeywordSamples(root: AccessibilityNodeInfo, out: MutableList<String>) {
-        val queue = ArrayDeque<AccessibilityNodeInfo>()
-        queue.add(root)
-        var visited = 0
-        while (queue.isNotEmpty() && visited < MAX_NODES && out.size < 6) {
-            val n = queue.removeFirst()
-            visited++
-            val text = n.text?.toString() ?: n.contentDescription?.toString()
-            if (!text.isNullOrBlank()) {
-                val low = text.lowercase()
-                if (low.contains("solicitudes") || low.contains("rechazado") ||
-                    low.contains("seguir") || low.contains("recibir") || low.contains("desconect")
-                ) {
-                    if (text !in out) out.add(text.take(40))
-                }
-            }
-            for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
-        }
-    }
     /** Activa el modo "elegir punto de click": muestra un overlay a pantalla completa
      *  que captura el próximo toque y lo guarda como zona de click manual. */
     fun startPickMode() {
@@ -361,7 +149,7 @@ class AutoAcceptService : AccessibilityService() {
         pickOverlayView = null
     }
 
-    /** Dispara el toque (manual o por nodo) desde fuera (p. ej. por OCR del overlay). */
+    /** Dispara el toque de aceptación en la zona manual desde fuera (p. ej. por OCR del overlay). */
     fun triggerTap(reason: String = ""): Boolean {
         if (!overlayActive) return false
         val now = System.currentTimeMillis()
@@ -375,6 +163,24 @@ class AutoAcceptService : AccessibilityService() {
             }
         }
         return false
+    }
+
+    /**
+     * Toca un punto concreto de la pantalla (coords reales) vía dispatchGesture.
+     * Usado por el auto-rechazo por OCR para tocar sobre el texto "Rechazo permitido".
+     */
+    fun tapScreenPoint(x: Float, y: Float, label: String = "ocr"): Boolean {
+        if (!overlayActive) return false
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
+        if (x < 0f || y < 0f) return false
+        val now = System.currentTimeMillis()
+        if (now - lastClick < DEBOUNCE_MS) return false
+        val ok = dispatchRejectTapAt(x, y, label)
+        if (ok) {
+            lastClick = now
+            Log.i(TAG, "tapScreenPoint '$label' en ($x,$y)")
+        }
+        return ok
     }
 
     /** Núcleo del toque en la zona manual (sin chequeo de activación). */
@@ -406,74 +212,115 @@ class AutoAcceptService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
-        handler.removeCallbacks(clickRunnable)
         Log.w(TAG, "servicio interrumpido")
+    }
+
+    // El árbol de nodos de accesibilidad no se usa (los botones de DiDi no exponen
+    // nodos). La detección/tap se hace por OCR desde OverlayService.
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        // sin acción
     }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
         Log.i(TAG, "servicio de accesibilidad conectado")
+        DebugLog.i(TAG, "servicio de accesibilidad conectado")
     }
 
     override fun onDestroy() {
         instance = null
-        handler.removeCallbacks(clickRunnable)
         stopPickMode()
+        DebugLog.i(TAG, "servicio de accesibilidad destruido")
         super.onDestroy()
     }
 
-    /** Dispara el toque de RECHAZO desde fuera (p. ej. por OCR del overlay cuando la oferta es MALA). */
+    /** Dispara los toques de RECHAZO desde fuera (p. ej. por OCR del overlay cuando la oferta es MALA). */
     fun triggerRejectTap(reason: String = ""): Boolean {
         if (!overlayActive) return false
         val now = System.currentTimeMillis()
         if (now - lastClick < DEBOUNCE_MS) return false
-        // Zona manual de rechazo: toca ahí si existe.
-        if (AutoAcceptService.hasRejectManualTap(this) && AutoAcceptService.isUseRejectManual(this)) {
-            if (tapRejectManualPointCore("ocr: \"$reason\"")) {
+
+        val useZone1 = AutoAcceptService.hasRejectManualTap(this) && AutoAcceptService.isUseRejectManual(this)
+        val useZone2 = AutoAcceptService.hasReject2ManualTap(this) && AutoAcceptService.isUseReject2Manual(this)
+        val pt1 = if (useZone1) AutoAcceptService.getRejectManualTap(this) else null
+        val pt2 = if (useZone2) AutoAcceptService.getReject2ManualTap(this) else null
+
+        // A) DOBLE TAP configurado (2 zonas): toca zona1 y, apenas termina, zona2.
+        //    Sin delay artificial (el segundo tap sale en el onCompleted del primero).
+        if (pt1 != null && pt2 != null) {
+            val ok = dispatchRejectTapAt(pt1.first.toFloat(), pt1.second.toFloat(), "tap1(rechazo)") {
+                dispatchRejectTapAt(pt2.first.toFloat(), pt2.second.toFloat(), "tap2(rechazo)")
+            }
+            if (ok) {
                 lastClick = now
-                Log.i(TAG, "click RECHAZO en zona manual (OCR) | visto='$reason'")
+                DebugLog.i(TAG, "doble tap RECHAZO (2 zonas) | visto='$reason'")
                 return true
             }
         }
+
+        // B) Fallback: una sola zona manual (dispatchGesture) y, si hay 2ª zona, se encadena.
+        if (pt1 != null) {
+            val ok = dispatchRejectTapAt(pt1.first.toFloat(), pt1.second.toFloat(), "tap1(rechazo)") {
+                pt2?.let { dispatchRejectTapAt(it.first.toFloat(), it.second.toFloat(), "tap2(rechazo)") }
+            }
+            if (ok) {
+                lastClick = now
+                DebugLog.i(TAG, "tap RECHAZO en zona manual | visto='$reason'")
+                return true
+            }
+        }
+
+        // D) Solo una 2ª zona (sin 1ª ni nodo): la usamos sola.
+        if (pt2 != null) {
+            val ok = dispatchRejectTapAt(pt2.first.toFloat(), pt2.second.toFloat(), "tap2(rechazo)")
+            if (ok) {
+                lastClick = now
+                DebugLog.i(TAG, "tap RECHAZO en 2ª zona (única)")
+                return true
+            }
+        }
+
+        DebugLog.w(TAG, "rechazo: sin zonas manuales configuradas")
         return false
     }
 
-    /** Núcleo del toque en la zona manual de rechazo (sin chequeo de activación). */
-    private fun tapRejectManualPointCore(reason: String = ""): Boolean {
-        val pt = AutoAcceptService.getRejectManualTap(this) ?: return false
-        if (pt.first < 0 || pt.second < 0) return false
+    /** Dispara un toque puntual (dispatchGesture) en (x,y). `onDone` se ejecuta al completar
+     *  el gesto (para encadenar un segundo tap sin delay artificial). */
+    private fun dispatchRejectTapAt(x: Float, y: Float, label: String, onDone: (() -> Unit)? = null): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
+        if (x < 0f || y < 0f) return false
         val density = resources.displayMetrics.density
-        val x = pt.first.toFloat()
-        val y = pt.second.toFloat()
         showTapIndicator(android.graphics.Rect(
-            (x - 32 * density).toInt(), (y - 32 * density).toInt(),
-            (x + 32 * density).toInt(), (y + 32 * density).toInt()
+            (x - 16 * density).toInt(), (y - 16 * density).toInt(),
+            (x + 16 * density).toInt(), (y + 16 * density).toInt()
         ))
         val path = Path().apply { moveTo(x, y) }
         val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0L, 80L))
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, 60L))
             .build()
         val ok = dispatchGesture(gesture, object : GestureResultCallback() {
             override fun onCompleted(gestureDescription: GestureDescription?) {
-                Log.i(TAG, "gesto RECHAZO completado")
+                Log.i(TAG, "gesto RECHAZO '$label' completado")
+                onDone?.invoke()
             }
             override fun onCancelled(gestureDescription: GestureDescription?) {
-                Log.w(TAG, "gesto RECHAZO cancelado")
+                Log.w(TAG, "gesto RECHAZO '$label' cancelado")
             }
         }, handler)
-        Log.i(TAG, "dispatchGesture RECHAZO=$ok para ($x,$y)")
+        Log.i(TAG, "dispatchGesture '$label'=$ok para ($x,$y)")
         return ok
     }
 
-    /** Inicia modo pick para la zona de RECHAZO (botón "No gracias"/"Rechazar"). */
-    fun startRejectPickMode() {
+    /** Inicia modo pick para la zona de RECHAZO (botón "No gracias"/"Rechazar").
+     *  `slot`=1: zona principal (o único tap). `slot`=2: segundo tap del doble tap. */
+    fun startRejectPickMode(slot: Int = 1) {
         if (pickOverlayView != null) return
         if (!Settings.canDrawOverlays(this)) {
             Log.w(TAG, "sin permiso de overlay para modo pick rechazo")
             return
         }
+        val pickSlot = if (slot == 2) 2 else 1
         val wm = getSystemService(WINDOW_SERVICE) as? WindowManager ?: return
         val density = resources.displayMetrics.density
         val root = android.widget.FrameLayout(this)
@@ -485,7 +332,10 @@ class AutoAcceptService : AccessibilityService() {
             }
         }
         val label = android.widget.TextView(this).apply {
-            text = "Toca donde está el botón RECHAZAR / No gracias"
+            text = if (pickSlot == 2)
+                "Toca el SEGUNDO punto de rechazo (confirmar \"Rechazo permitido\")"
+            else
+                "Toca donde está el botón RECHAZAR / No gracias"
             setTextColor(Color.WHITE)
             textSize = 16f
             gravity = Gravity.CENTER
@@ -515,8 +365,15 @@ class AutoAcceptService : AccessibilityService() {
         )
         root.setOnTouchListener { _, ev ->
             if (ev.action == android.view.MotionEvent.ACTION_DOWN) {
-                AutoAcceptService.setRejectManualTap(this, ev.rawX.toInt(), ev.rawY.toInt())
-                AutoAcceptService.setUseRejectManual(this, true)
+                val x = ev.rawX.toInt()
+                val y = ev.rawY.toInt()
+                if (pickSlot == 2) {
+                    AutoAcceptService.setReject2ManualTap(this, x, y)
+                    AutoAcceptService.setUseReject2Manual(this, true)
+                } else {
+                    AutoAcceptService.setRejectManualTap(this, x, y)
+                    AutoAcceptService.setUseRejectManual(this, true)
+                }
                 stopPickMode()
                 // Feedback visual breve
                 showTapIndicator(android.graphics.Rect(
@@ -525,7 +382,7 @@ class AutoAcceptService : AccessibilityService() {
                     (ev.rawX + 32 * density).toInt(),
                     (ev.rawY + 32 * density).toInt()
                 ))
-                Log.i(TAG, "zona manual RECHAZO guardada: ${ev.rawX.toInt()}, ${ev.rawY.toInt()}")
+                Log.i(TAG, "zona manual RECHAZO${if (pickSlot == 2) " #2" else ""} guardada: $x, $y")
             }
             true
         }
@@ -547,12 +404,7 @@ class AutoAcceptService : AccessibilityService() {
         var overlayActive: Boolean = false
 
         private const val TAG = "BO2AutoAccept"
-        private val TARGET_TEXTS = listOf("seguir aceptando solicitudes")
-        private val DIALOG_MARKER = listOf("seguir aceptando solicitudes")
         private const val DEBOUNCE_MS = 2000L
-        private const val SETTLE_MS = 200L
-        private const val MAX_NODES = 400
-        private const val MAX_PARENT_DEPTH = 8
         private const val PREFS = "bo2_config"
         private const val KEY_TAP_X = "tap_x"
         private const val KEY_TAP_Y = "tap_y"
@@ -561,6 +413,10 @@ class AutoAcceptService : AccessibilityService() {
         private const val KEY_REJECT_TAP_X = "reject_tap_x"
         private const val KEY_REJECT_TAP_Y = "reject_tap_y"
         private const val KEY_USE_REJECT_MANUAL = "use_reject_manual_tap"
+        // Segunda zona de click para rechazo (doble tap: X -> confirmar "Rechazo permitido")
+        private const val KEY_REJECT2_TAP_X = "reject2_tap_x"
+        private const val KEY_REJECT2_TAP_Y = "reject2_tap_y"
+        private const val KEY_USE_REJECT2_MANUAL = "use_reject2_manual_tap"
         // Toggle auto-rechazo por tarifa baja
         private const val KEY_AUTO_REJECT_ENABLED = "auto_reject_enabled"
 
@@ -635,6 +491,41 @@ class AutoAcceptService : AccessibilityService() {
         fun setUseRejectManual(context: android.content.Context, v: Boolean) {
             context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
                 .edit().putBoolean(KEY_USE_REJECT_MANUAL, v).apply()
+        }
+
+        // --- Segunda zona de RECHAZO (doble tap) ---
+        fun hasReject2ManualTap(context: android.content.Context): Boolean {
+            val p = context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+            return p.contains(KEY_REJECT2_TAP_X) && p.contains(KEY_REJECT2_TAP_Y)
+        }
+
+        fun getReject2ManualTap(context: android.content.Context): Pair<Int, Int>? {
+            val p = context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+            if (!p.contains(KEY_REJECT2_TAP_X) || !p.contains(KEY_REJECT2_TAP_Y)) return null
+            return p.getInt(KEY_REJECT2_TAP_X, -1) to p.getInt(KEY_REJECT2_TAP_Y, -1)
+        }
+
+        fun setReject2ManualTap(context: android.content.Context, x: Int, y: Int) {
+            context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+                .edit().putInt(KEY_REJECT2_TAP_X, x).putInt(KEY_REJECT2_TAP_Y, y).apply()
+        }
+
+        fun clearReject2ManualTap(context: android.content.Context) {
+            context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+                .edit().remove(KEY_REJECT2_TAP_X).remove(KEY_REJECT2_TAP_Y).remove(KEY_USE_REJECT2_MANUAL).apply()
+        }
+
+        fun isUseReject2Manual(context: android.content.Context): Boolean {
+            val p = context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+            if (p.contains(KEY_REJECT2_TAP_X) && p.contains(KEY_REJECT2_TAP_Y)) {
+                if (!p.contains(KEY_USE_REJECT2_MANUAL)) return true
+            }
+            return p.getBoolean(KEY_USE_REJECT2_MANUAL, false)
+        }
+
+        fun setUseReject2Manual(context: android.content.Context, v: Boolean) {
+            context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+                .edit().putBoolean(KEY_USE_REJECT2_MANUAL, v).apply()
         }
 
         // --- Auto-reject toggle ---

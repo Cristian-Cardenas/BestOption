@@ -110,6 +110,9 @@ class _OverlayHomePageState extends State<OverlayHomePage> with WidgetsBindingOb
   bool _autoRejectEnabled = false;
   Map<String, dynamic>? _rejectManualTap;
   bool _useRejectManualTap = false;
+  Map<String, dynamic>? _reject2ManualTap;
+  bool _useReject2ManualTap = false;
+  int _debugLogCount = 0;
 
   @override
   void initState() {
@@ -122,6 +125,7 @@ class _OverlayHomePageState extends State<OverlayHomePage> with WidgetsBindingOb
     _refreshManualTap();
     _refreshAutoRejectState();
     _refreshRejectManualTap();
+    _refreshDebugLogCount();
   }
 
   @override
@@ -141,6 +145,7 @@ class _OverlayHomePageState extends State<OverlayHomePage> with WidgetsBindingOb
       _refreshManualTap();
       _refreshAutoRejectState();
       _refreshRejectManualTap();
+      _refreshDebugLogCount();
     }
   }
 
@@ -244,6 +249,63 @@ class _OverlayHomePageState extends State<OverlayHomePage> with WidgetsBindingOb
     }
   }
 
+  // --- Diagnóstico ---
+  Future<void> _refreshDebugLogCount() async {
+    try {
+      final n = await _channel.invokeMethod<int>('getDebugLogCount') ?? 0;
+      if (mounted) setState(() => _debugLogCount = n);
+    } on MissingPluginException {
+      // widget test
+    }
+  }
+
+  Future<void> _showDebugLog() async {
+    String log = '';
+    try {
+      log = await _channel.invokeMethod<String>('getDebugLog') ?? '';
+    } on MissingPluginException {
+      // widget test
+    }
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Log de diagnóstico ($_debugLogCount líneas)'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: SelectableText(log.isEmpty ? 'Sin registros de diagnóstico.' : log,
+                style: const TextStyle(fontSize: 11, fontFamily: 'monospace')),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: log));
+              if (ctx.mounted) {
+                ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(content: Text('Copiado al portapapeles')));
+              }
+            },
+            child: const Text('Copiar'),
+          ),
+          TextButton(
+            onPressed: () async {
+              await _channel.invokeMethod('clearDebugLog');
+              if (mounted) setState(() => _debugLogCount = 0);
+              if (ctx.mounted) Navigator.of(ctx).pop();
+            },
+            child: const Text('Borrar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cerrar'),
+          ),
+        ],
+      ),
+    );
+    await _refreshDebugLogCount();
+  }
+
   Future<void> _refreshAccessibilityState() async {
     try {
       final enabled = await _channel.invokeMethod<bool>('isAccessibilityServiceEnabled') ?? false;
@@ -339,10 +401,14 @@ class _OverlayHomePageState extends State<OverlayHomePage> with WidgetsBindingOb
     try {
       final pt = await _channel.invokeMethod<Map?>('getRejectManualTap');
       final use = await _channel.invokeMethod<bool>('isUseRejectManualTap') ?? false;
+      final pt2 = await _channel.invokeMethod<Map?>('getReject2ManualTap');
+      final use2 = await _channel.invokeMethod<bool>('isUseReject2ManualTap') ?? false;
       if (mounted) {
         setState(() {
           _rejectManualTap = pt == null ? null : Map<String, dynamic>.from(pt);
           _useRejectManualTap = use || (pt != null);
+          _reject2ManualTap = pt2 == null ? null : Map<String, dynamic>.from(pt2);
+          _useReject2ManualTap = use2 || (pt2 != null);
         });
       }
     } on MissingPluginException {
@@ -350,12 +416,14 @@ class _OverlayHomePageState extends State<OverlayHomePage> with WidgetsBindingOb
     }
   }
 
-  Future<void> _startPickRejectTapLocation() async {
+  Future<void> _startPickRejectTapLocation({int slot = 1}) async {
     try {
-      await _channel.invokeMethod('startPickRejectTapLocation');
+      await _channel.invokeMethod('startPickRejectTapLocation', {'slot': slot});
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('Toca en pantalla donde está el botón RECHAZAR / No gracias. La zona se guardará automáticamente.'),
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(slot == 2
+              ? 'Toca el SEGUNDO punto de rechazo (confirmar "Rechazo permitido").'
+              : 'Toca en pantalla donde está el botón RECHAZAR / No gracias.'),
         ));
       }
     } on PlatformException catch (e) {
@@ -385,6 +453,29 @@ class _OverlayHomePageState extends State<OverlayHomePage> with WidgetsBindingOb
     try {
       await _channel.invokeMethod('setUseRejectManualTap', {'value': v});
       if (mounted) setState(() => _useRejectManualTap = v);
+    } on MissingPluginException {
+      // widget test
+    }
+  }
+
+  Future<void> _clearReject2ManualTap() async {
+    try {
+      await _channel.invokeMethod('clearReject2ManualTap');
+      if (mounted) {
+        setState(() {
+          _reject2ManualTap = null;
+          _useReject2ManualTap = false;
+        });
+      }
+    } on MissingPluginException {
+      // widget test
+    }
+  }
+
+  Future<void> _toggleUseReject2ManualTap(bool v) async {
+    try {
+      await _channel.invokeMethod('setUseReject2ManualTap', {'value': v});
+      if (mounted) setState(() => _useReject2ManualTap = v);
     } on MissingPluginException {
       // widget test
     }
@@ -810,6 +901,60 @@ class _OverlayHomePageState extends State<OverlayHomePage> with WidgetsBindingOb
                               foregroundColor: Colors.white,
                             ),
                           ),
+                          const SizedBox(height: 16),
+                          const Divider(height: 1),
+                          const SizedBox(height: 16),
+                          Text(
+                            'Segundo tap (opcional)',
+                            style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            'Si el rechazo requiere 2 toques (p. ej. la X y luego "Rechazo permitido"), '
+                            'configura el segundo punto. Se dispara inmediatamente después del primero, sin espera.',
+                            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: OverlayApp._muted, height: 1.4),
+                          ),
+                          const SizedBox(height: 12),
+                          if (_reject2ManualTap != null) ...[
+                            Row(
+                              children: [
+                                _StatusDot(active: _useReject2ManualTap),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    '2º punto: X=${_reject2ManualTap!['x']}, Y=${_reject2ManualTap!['y']}',
+                                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: OutlinedButton.icon(
+                                    onPressed: () => _toggleUseReject2ManualTap(!_useReject2ManualTap),
+                                    icon: Icon(_useReject2ManualTap ? Icons.check_box : Icons.check_box_outline_blank),
+                                    label: Text(_useReject2ManualTap ? 'Zona activa' : 'Usar zona'),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: OutlinedButton.icon(
+                                    onPressed: _clearReject2ManualTap,
+                                    icon: const Icon(Icons.delete_outline),
+                                    label: const Text('Borrar'),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                          ],
+                          OutlinedButton.icon(
+                            onPressed: () => _startPickRejectTapLocation(slot: 2),
+                            icon: const Icon(Icons.looks_two_outlined),
+                            label: Text(_reject2ManualTap == null ? 'Elegir 2º punto' : 'Volver a elegir 2º punto'),
+                          ),
                         ],
                       ),
                     ),
@@ -851,6 +996,27 @@ class _OverlayHomePageState extends State<OverlayHomePage> with WidgetsBindingOb
                             onPressed: _offerLogCount > 0 ? _clearOfferLog : null,
                             icon: const Icon(Icons.delete_outline),
                             label: const Text('Borrar registros guardados'),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    _SectionCard(
+                      icon: Icons.bug_report_outlined,
+                      title: 'Diagnóstico',
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            'Log técnico persistente. Si la app se cuelga, deja de calcular o muestra '
+                            '"no responde", ábrelo para revisar qué pasó (incluye crashes y avisos de ANR).',
+                            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: OverlayApp._muted, height: 1.4),
+                          ),
+                          const SizedBox(height: 12),
+                          OutlinedButton.icon(
+                            onPressed: _showDebugLog,
+                            icon: const Icon(Icons.article_outlined),
+                            label: Text('Ver log de diagnóstico ($_debugLogCount)'),
                           ),
                         ],
                       ),
